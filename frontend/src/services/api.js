@@ -66,6 +66,8 @@ export const authAPI = {
 // Video APIs
 export const videoAPI = {
   createVideo: (videoData) => API.post('/videos', videoData),
+  fetchPlaylist: (playlistUrl) => API.post('/videos/fetch-playlist', { playlist_url: playlistUrl }),
+  createPlaylist: (playlistData) => API.post('/videos/playlist', playlistData),
   getVideos: () => API.get('/videos'),
   getVideo: (id) => API.get(`/videos/${id}`),
   updateVideo: (id, data) => API.put(`/videos/${id}`, data),

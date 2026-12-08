@@ -6,10 +6,14 @@ import {
   ArrowLeft, 
   Upload, 
   CheckCircle,
-  AlertCircle
+  AlertCircle,
+  Video,
+  ListVideo
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import CustomSelect from '../components/dashboard/CustomSelect';
+import PlaylistImportPanel from '../components/video/PlaylistImportPanel';
+import { getYoutubePlaylistId } from '../utils/youtubeHelper';
 
 const VideoUpload = () => {
   const { subjectName } = useParams();
@@ -26,6 +30,8 @@ const VideoUpload = () => {
   const [videoVisibility, setVideoVisibility] = useState('Premium Only');
 
   // Status States
+  const [uploadMode, setUploadMode] = useState('single'); // 'single' | 'playlist'
+  const [playlistInitialUrl, setPlaylistInitialUrl] = useState('');
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
@@ -139,7 +145,49 @@ const VideoUpload = () => {
         {/* Centered Form Card */}
         <div className="max-w-4xl w-full mx-auto bg-white/70 dark:bg-slate-900/80 backdrop-blur-md rounded-3xl border border-slate-200/80 dark:border-indigo-950/20 shadow-saas relative mt-4">
           <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-blue-500 via-indigo-600 to-indigo-700 rounded-t-3xl" />
-          
+
+          <div className="px-6 md:px-8 pt-6">
+            <div className="flex items-center gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 w-fit">
+              <button
+                type="button"
+                onClick={() => setUploadMode('single')}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-black transition-all ${
+                  uploadMode === 'single'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <Video className="w-4 h-4" />
+                Single Video
+              </button>
+              <button
+                type="button"
+                onClick={() => setUploadMode('playlist')}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-black transition-all ${
+                  uploadMode === 'playlist'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <ListVideo className="w-4 h-4" />
+                YouTube Playlist
+              </button>
+            </div>
+          </div>
+
+          {uploadMode === 'playlist' ? (
+            <div className="p-6 md:p-8 pt-4">
+              <PlaylistImportPanel
+                initialUrl={playlistInitialUrl}
+                subject={currentSubject}
+                defaultClass={videoClass}
+                onCancel={() => navigate(`/admin/subject/${subjectName.toLowerCase()}`)}
+                onSuccess={(res) =>
+                  triggerToast(res.message || 'Playlist videos uploaded and published successfully!')
+                }
+              />
+            </div>
+          ) : (
           <form onSubmit={handleUploadSubmit} className="p-6 md:p-8 space-y-6 text-xs font-bold">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               
@@ -202,6 +250,19 @@ const VideoUpload = () => {
                     required
                     className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-850 bg-slate-50/50 dark:bg-slate-950/50 text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-950 transition-all duration-150"
                   />
+                  {getYoutubePlaylistId(videoUrl) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlaylistInitialUrl(videoUrl);
+                        setUploadMode('playlist');
+                      }}
+                      className="mt-1 inline-flex items-center gap-1.5 text-[10px] font-black text-indigo-600 dark:text-indigo-400 hover:underline"
+                    >
+                      <ListVideo className="w-3.5 h-3.5" />
+                      Playlist detected! Switch to Playlist Import to upload all videos
+                    </button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -270,6 +331,7 @@ const VideoUpload = () => {
             </div>
 
           </form>
+          )}
         </div>
 
       </div>

@@ -6,8 +6,17 @@ import PageHeader from '../components/layout/PageHeader';
 import GoBackButton from '../components/layout/GoBackButton';
 import { 
   HelpCircle, 
-  Edit3
+  Edit3,
+  ListVideo,
+  ChevronLeft,
+  ChevronRight,
+  Play
 } from 'lucide-react';
+import {
+  getYoutubeId,
+  getPlaylistMetaFromVideo,
+  getYoutubeThumbnail
+} from '../utils/youtubeHelper';
 
 const VideoPlayer = () => {
   const { id } = useParams();
@@ -15,6 +24,9 @@ const VideoPlayer = () => {
 
   // Component States
   const [video, setVideo] = useState(null);
+  const [playlistVideos, setPlaylistVideos] = useState([]);
+  const [playlistMeta, setPlaylistMeta] = useState({ playlistId: null, playlistIndex: null, playlistTitle: null, cleanDescription: '' });
+  const [sidebarTab, setSidebarTab] = useState('notes'); // 'playlist' | 'notes'
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [notes, setNotes] = useState('');
@@ -24,7 +36,29 @@ const VideoPlayer = () => {
       try {
         setLoading(true);
         const response = await videoAPI.getVideo(id);
-        setVideo(response.data);
+        const currentVideo = response.data;
+        setVideo(currentVideo);
+
+        const meta = getPlaylistMetaFromVideo(currentVideo);
+        setPlaylistMeta(meta);
+
+        if (meta.playlistId) {
+          try {
+            const allRes = await videoAPI.getVideos();
+            const siblings = (allRes.data || [])
+              .map((v) => ({ ...v, ...getPlaylistMetaFromVideo(v) }))
+              .filter((v) => v.playlistId === meta.playlistId)
+              .sort((a, b) => (a.playlistIndex || 9999) - (b.playlistIndex || 9999));
+            setPlaylistVideos(siblings);
+            setSidebarTab(siblings.length > 1 ? 'playlist' : 'notes');
+          } catch (listErr) {
+            console.warn('Could not load sibling playlist videos:', listErr);
+            setPlaylistVideos([]);
+          }
+        } else {
+          setPlaylistVideos([]);
+          setSidebarTab('notes');
+        }
       } catch (err) {
         setError('Failed to load video');
         console.error(err);
@@ -35,19 +69,9 @@ const VideoPlayer = () => {
     fetchVideo();
   }, [id]);
 
-  // Extract YouTube ID from URL
+  // Extract YouTube Embed URL cleanly
   const getYouTubeEmbedUrl = (url) => {
-    if (!url) return null;
-    let videoId = null;
-    
-    if (url.includes('youtube.com/watch?v=')) {
-      videoId = url.split('v=')[1].split('&')[0];
-    } else if (url.includes('youtu.be/')) {
-      videoId = url.split('youtu.be/')[1];
-    } else if (url.match(/^[a-zA-Z0-9_-]{11}$/)) {
-      videoId = url;
-    }
-    
+    const videoId = getYoutubeId(url);
     return videoId ? `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0` : null;
   };
 
@@ -82,6 +106,12 @@ const VideoPlayer = () => {
   }
 
   const embedUrl = getYouTubeEmbedUrl(video.youtube_url);
+  const currentIdx = playlistVideos.findIndex((item) => item.id === video.id);
+  const prevVideo = currentIdx > 0 ? playlistVideos[currentIdx - 1] : null;
+  const nextVideo =
+    currentIdx !== -1 && currentIdx < playlistVideos.length - 1
+      ? playlistVideos[currentIdx + 1]
+      : null;
 
   return (
     <StudentLayout>
@@ -130,6 +160,33 @@ const VideoPlayer = () => {
             )}
           </div>
 
+          {/* Playlist Prev / Next Controls */}
+          {playlistVideos.length > 1 && (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-800 shadow-saas flex items-center justify-between gap-3">
+              <button
+                type="button"
+                disabled={!prevVideo}
+                onClick={() => prevVideo && navigate(`/student/videos/${prevVideo.id}`)}
+                className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 transition-smooth"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                Previous Video
+              </button>
+              <span className="text-[11px] font-black text-indigo-500 uppercase tracking-wider text-center truncate">
+                {playlistMeta.playlistTitle || 'Playlist'} • Video {currentIdx + 1} of {playlistVideos.length}
+              </span>
+              <button
+                type="button"
+                disabled={!nextVideo}
+                onClick={() => nextVideo && navigate(`/student/videos/${nextVideo.id}`)}
+                className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-40 transition-smooth"
+              >
+                Next Video
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {/* Details block */}
           <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-800 shadow-saas">
             <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
@@ -155,7 +212,7 @@ const VideoPlayer = () => {
             </div>
 
             <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold leading-relaxed pt-4 font-sans whitespace-pre-line">
-              {video.description || "In this lesson, we cover complete theoretical details, historical implications, equations, and solutions related to the current chapter. Please review the recommended materials in the resources tab."}
+              {playlistMeta.cleanDescription || video.description || "In this lesson, we cover complete theoretical details, historical implications, equations, and solutions related to the current chapter. Please review the recommended materials in the resources tab."}
             </p>
           </div>
         </div>
@@ -163,13 +220,88 @@ const VideoPlayer = () => {
         {/* Right Column: Interactive Sidebar (4 Cols) */}
         <div className="lg:col-span-4 space-y-6">
           <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-saas overflow-hidden flex flex-col h-[480px]">
-            {/* Header Title */}
-            <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950 p-4 shrink-0">
-              <Edit3 className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
-              <span className="font-extrabold text-slate-800 dark:text-white text-sm font-sans">Lecture Notes</span>
+            {/* Header Title / Tabs */}
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950 p-3 shrink-0">
+              {playlistVideos.length > 1 ? (
+                <div className="flex items-center gap-1.5 w-full">
+                  <button
+                    type="button"
+                    onClick={() => setSidebarTab('playlist')}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-extrabold transition-smooth ${
+                      sidebarTab === 'playlist'
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <ListVideo className="w-4 h-4" />
+                    Playlist ({playlistVideos.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSidebarTab('notes')}
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-extrabold transition-smooth ${
+                      sidebarTab === 'notes'
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Edit3 className="w-4 h-4" />
+                    Notes
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 px-1 py-1">
+                  <Edit3 className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
+                  <span className="font-extrabold text-slate-800 dark:text-white text-sm font-sans">Lecture Notes</span>
+                </div>
+              )}
             </div>
 
             {/* Content area */}
+            {sidebarTab === 'playlist' && playlistVideos.length > 1 ? (
+              <div className="flex-grow overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                {playlistVideos.map((item, idx) => {
+                  const isActive = item.id === video.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => navigate(`/student/videos/${item.id}`)}
+                      className={`w-full flex items-center gap-3 p-3.5 text-left transition-smooth ${
+                        isActive
+                          ? 'bg-indigo-50 dark:bg-indigo-950/40 border-l-4 border-indigo-600'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                      }`}
+                    >
+                      <span className="text-[11px] font-black text-slate-400 w-5 text-center shrink-0">
+                        {isActive ? <Play className="w-3.5 h-3.5 text-indigo-600 fill-indigo-600 mx-auto" /> : (item.playlistIndex || idx + 1)}
+                      </span>
+                      <img
+                        src={getYoutubeThumbnail(item)}
+                        alt={item.title}
+                        className="w-16 h-10 object-cover rounded-lg border border-slate-200 dark:border-slate-800 shrink-0"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p
+                          className={`text-xs font-extrabold line-clamp-2 leading-snug ${
+                            isActive
+                              ? 'text-indigo-600 dark:text-indigo-400'
+                              : 'text-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {item.title}
+                        </p>
+                        {item.duration_minutes && (
+                          <span className="text-[10px] font-semibold text-slate-400 mt-0.5 block">
+                            {item.duration_minutes} mins
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
             <div className="flex-grow p-5 overflow-y-auto">
               <div className="h-full flex flex-col justify-between space-y-4">
                 <div className="flex-grow flex flex-col">
@@ -189,6 +321,7 @@ const VideoPlayer = () => {
                 </button>
               </div>
             </div>
+            )}
           </div>
         </div>
       </div>

@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { videoAPI, getApiUrl } from '../services/api';
+import PlaylistImportPanel from '../components/video/PlaylistImportPanel';
 import '../styles/AdminVideos.css';
 
 const AdminVideos = () => {
   const navigate = useNavigate();
   const [videos, setVideos] = useState([]);
   const [showForm, setShowForm] = useState(false);
+  const [uploadMode, setUploadMode] = useState('single');
   const [formData, setFormData] = useState({
     title: '',
     description: '',
@@ -151,7 +153,36 @@ const AdminVideos = () => {
         )}
 
         {showForm && (
-          <form onSubmit={handleSubmit} className="video-form">
+          <div className="video-form">
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+              <button
+                type="button"
+                onClick={() => setUploadMode('single')}
+                className={uploadMode === 'single' ? 'btn-primary' : 'btn-back'}
+              >
+                Single Video
+              </button>
+              <button
+                type="button"
+                onClick={() => setUploadMode('playlist')}
+                className={uploadMode === 'playlist' ? 'btn-primary' : 'btn-back'}
+              >
+                YouTube Playlist
+              </button>
+            </div>
+
+            {uploadMode === 'playlist' ? (
+              <PlaylistImportPanel
+                allowSubjectSelect={true}
+                onCancel={() => setShowForm(false)}
+                onSuccess={(res) => {
+                  setMessage(res.message || 'Playlist videos uploaded successfully!');
+                  setShowForm(false);
+                  fetchVideos();
+                }}
+              />
+            ) : (
+              <form onSubmit={handleSubmit}>
             <div className="form-group">
               <label>Title *</label>
               <input
@@ -238,7 +269,9 @@ const AdminVideos = () => {
             <button type="submit" disabled={loading} className="btn-submit">
               {loading ? 'Uploading...' : 'Upload Video'}
             </button>
-          </form>
+              </form>
+            )}
+          </div>
         )}
 
         <section className="videos-section">

@@ -2,29 +2,182 @@ const express = require('express');
 const supabase = require('../utils/supabase');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
 const { v4: uuidv4 } = require('uuid');
+const { fetchYoutubePlaylist, extractPlaylistId } = require('../utils/youtubePlaylist');
 
 const router = express.Router();
+
+const SUBJECT_MAP = {
+  telugu: 'Telugu',
+  hindi: 'Hindi',
+  english: 'English',
+  maths: 'Maths',
+  physics: 'Physics',
+  chemistry: 'Chemistry',
+  biology: 'Biology',
+  social: 'Social',
+  'social studies': 'Social'
+};
+
+function normalizeSubject(subject) {
+  if (!subject || typeof subject !== 'string') return subject;
+  return SUBJECT_MAP[subject.trim().toLowerCase()] || subject;
+}
+
+// Fetch / Preview YouTube Playlist Videos without API Key (Admin Only)
+router.post('/fetch-playlist', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+  try {
+    const playlistUrl = req.body.playlist_url || req.body.url;
+    if (!playlistUrl) {
+      return res.status(400).json({ error: 'Playlist URL is required.' });
+    }
+
+    const result = await fetchYoutubePlaylist(playlistUrl);
+    res.json(result);
+  } catch (err) {
+    const status = err.statusCode || 500;
+    res.status(status).json({ error: err.message || 'Failed to fetch YouTube playlist.' });
+  }
+});
+
+// Bulk Import YouTube Playlist Videos (Admin Only)
+router.post('/playlist', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+  try {
+    let {
+      playlist_url,
+      url,
+      playlist_id,
+      playlist_title,
+      subject,
+      class: videoClass,
+      chapter,
+      description,
+      videos: selectedVideos,
+      is_published = true
+    } = req.body;
+
+    subject = normalizeSubject(subject);
+    if (!subject) {
+      return res.status(400).json({ error: 'Subject is required.' });
+    }
+
+    const playlistSource = playlist_url || url || playlist_id;
+    let resolvedPlaylistId = extractPlaylistId(playlistSource);
+    let resolvedPlaylistTitle = playlist_title || '';
+    let itemsToInsert = Array.isArray(selectedVideos) ? selectedVideos : [];
+
+    // If caller did not pass pre-fetched/selected videos, fetch directly from YouTube
+    if (itemsToInsert.length === 0) {
+      if (!playlistSource) {
+        return res.status(400).json({ error: 'Playlist URL or selected videos are required.' });
+      }
+      const fetched = await fetchYoutubePlaylist(playlistSource);
+      resolvedPlaylistId = fetched.playlistId;
+      resolvedPlaylistTitle = resolvedPlaylistTitle || fetched.playlistTitle;
+      itemsToInsert = fetched.videos;
+    }
+
+    if (itemsToInsert.length === 0) {
+      return res.status(400).json({ error: 'No videos selected to import.' });
+    }
+
+    const prefixTag = resolvedPlaylistTitle ? `[Playlist: ${resolvedPlaylistTitle}]` : '';
+    const baseDesc = (description || '').trim();
+    const combinedDesc = [prefixTag, baseDesc].filter(Boolean).join('\n') || 'Playlist lecture video.';
+    const chapterSuffix = chapter && String(chapter).trim() ? ` - Unit ${String(chapter).trim()}` : '';
+
+    const rows = itemsToInsert
+      .filter((v) => v && (v.videoId || v.youtube_url || v.url))
+      .map((v, idx) => {
+        const orderNum = idx + 1;
+        const videoIdMatch = (v.videoId || v.youtube_url || v.url || '').match(
+          /(?:v=|youtu\.be\/|^)([A-Za-z0-9_-]{11})/
+        );
+        const videoId = v.videoId || (videoIdMatch ? videoIdMatch[1] : null);
+        const ytUrl = videoId
+          ? resolvedPlaylistId
+            ? `https://www.youtube.com/watch?v=${videoId}&list=${resolvedPlaylistId}&index=${orderNum}`
+            : `https://www.youtube.com/watch?v=${videoId}`
+          : v.youtube_url || v.url;
+
+        const rawTitle = String(v.title || `Lecture ${orderNum}`).trim();
+        const fullTitle = `${rawTitle}${chapterSuffix}`.slice(0, 255);
+        const parsedDuration = parseInt(v.durationMinutes || v.duration_minutes, 10);
+
+        return {
+          id: uuidv4(),
+          title: fullTitle,
+          description: combinedDesc,
+          video_type: 'recorded',
+          youtube_url: ytUrl,
+          live_stream_url: null,
+          thumbnail_url:
+            v.thumbnailUrl ||
+            v.thumbnail_url ||
+            (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null),
+          duration_minutes: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : null,
+          subject,
+          class: videoClass || null,
+          uploaded_by: req.user.id,
+          is_published: Boolean(is_published)
+        };
+      });
+
+    if (rows.length === 0) {
+      return res.status(400).json({ error: 'No valid YouTube videos found in selection.' });
+    }
+
+    const { data, error } = await supabase
+      .from('videos')
+      .insert(rows)
+      .select();
+
+    if (error) {
+      return res.status(400).json({ error: error.message });
+    }
+
+    // Trigger a single notification for the uploaded playlist
+    const { createUploadNotification } = require('../utils/notificationHelper');
+    createUploadNotification({
+      subject,
+      title: `${resolvedPlaylistTitle || 'Video Playlist'} (${data.length} videos)`,
+      resourceType: 'video',
+      resourceId: data[0].id
+    }).catch((err) => console.error('Error dispatching playlist upload notification:', err));
+
+    res.status(201).json({
+      message: `${data.length} playlist videos uploaded successfully`,
+      count: data.length,
+      playlistId: resolvedPlaylistId,
+      playlistTitle: resolvedPlaylistTitle,
+      videos: data
+    });
+  } catch (err) {
+    const status = err.statusCode || 500;
+    res.status(status).json({ error: err.message });
+  }
+});
 
 // Create YouTube Video (Admin Only)
 router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) => {
   try {
-    let { title, description, video_type, youtube_url, url, live_stream_url, subject, class: videoClass } = req.body;
+    let {
+      title,
+      description,
+      video_type,
+      youtube_url,
+      url,
+      live_stream_url,
+      subject,
+      class: videoClass,
+      duration_minutes,
+      thumbnail_url
+    } = req.body;
 
     const finalYoutubeUrl = youtube_url || url;
     const finalVideoType = String(video_type || 'recorded').toLowerCase();
+    subject = normalizeSubject(subject);
 
-    // Capitalize subject to match DB and UI filters
-    if (subject) {
-      const subLower = subject.toLowerCase();
-      if (subLower === 'telugu') subject = 'Telugu';
-      else if (subLower === 'hindi') subject = 'Hindi';
-      else if (subLower === 'english') subject = 'English';
-      else if (subLower === 'maths') subject = 'Maths';
-      else if (subLower === 'physics') subject = 'Physics';
-      else if (subLower === 'chemistry') subject = 'Chemistry';
-      else if (subLower === 'biology') subject = 'Biology';
-      else if (subLower === 'social' || subLower === 'social studies') subject = 'Social';
-    }
+    const parsedDuration = parseInt(duration_minutes, 10);
 
     const { data, error } = await supabase
       .from('videos')
@@ -36,6 +189,8 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
           video_type: finalVideoType,
           youtube_url: finalVideoType === 'recorded' ? finalYoutubeUrl : null,
           live_stream_url: finalVideoType === 'live' ? live_stream_url : null,
+          thumbnail_url: thumbnail_url || null,
+          duration_minutes: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : null,
           subject,
           class: videoClass,
           uploaded_by: req.user.id,

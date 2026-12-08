@@ -21,12 +21,19 @@ import {
   FileDown,
   Activity,
   Upload,
-  Video
+  Video,
+  ListVideo
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import CustomSelect from '../components/dashboard/CustomSelect';
 import RichQuizContent from '../components/RichQuizContent';
+import PlaylistImportPanel from '../components/video/PlaylistImportPanel';
 import { formatSubmissionDate } from '../utils/dateHelper';
+import {
+  getYoutubeId,
+  getYoutubePlaylistId,
+  getPlaylistMetaFromVideo
+} from '../utils/youtubeHelper';
 
 // Strict Subjects List validation
 const VALID_SUBJECTS = ['TELUGU', 'HINDI', 'ENGLISH', 'SOCIAL', 'PHYSICS', 'CHEMISTRY', 'BIOLOGY', 'MATHS'];
@@ -211,18 +218,14 @@ const AdminSubjectPage = () => {
   const [activeVideoToPlay, setActiveVideoToPlay] = useState(null);
   const [showPlayerModal, setShowPlayerModal] = useState(false);
 
-  const getYoutubeId = (url) => {
-    if (!url) return null;
-    const match = url.match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i);
-    return match ? match[1] : null;
-  };
-
   const handlePlayVideo = (video) => {
     setActiveVideoToPlay(video);
     setShowPlayerModal(true);
   };
 
   // Video Form Fields
+  const [videoUploadMode, setVideoUploadMode] = useState('single'); // 'single' | 'playlist'
+  const [playlistInitialUrl, setPlaylistInitialUrl] = useState('');
   const [videoTitle, setVideoTitle] = useState('');
   const [videoClass, setVideoClass] = useState('Class 6');
   const [videoUrl, setVideoUrl] = useState('');
@@ -466,16 +469,23 @@ const AdminSubjectPage = () => {
       if (response.ok) {
         const data = await response.json();
         const subjectVideos = data.filter(v => v.subject && v.subject.toUpperCase() === currentSubject.toUpperCase());
-        const mappedVideos = subjectVideos.map(v => ({
-          id: v.id,
-          title: v.title,
-          duration: v.duration_minutes ? `${v.duration_minutes} mins` : '45 mins',
-          type: v.video_type === 'live' ? 'Live' : 'Recorded',
-          url: v.video_type === 'live' ? v.live_stream_url : v.youtube_url,
-          visibility: 'Premium Only',
-          chapter: '1',
-          description: v.description || 'No description provided.'
-        }));
+        const mappedVideos = subjectVideos.map(v => {
+          const meta = getPlaylistMetaFromVideo(v);
+          return {
+            id: v.id,
+            title: v.title,
+            duration: v.duration_minutes ? `${v.duration_minutes} mins` : '45 mins',
+            type: v.video_type === 'live' ? 'Live' : 'Recorded',
+            url: v.video_type === 'live' ? v.live_stream_url : v.youtube_url,
+            thumbnail_url: v.thumbnail_url,
+            visibility: 'Premium Only',
+            chapter: '1',
+            description: meta.cleanDescription || v.description || 'No description provided.',
+            playlistId: meta.playlistId,
+            playlistIndex: meta.playlistIndex,
+            playlistTitle: meta.playlistTitle
+          };
+        });
         setVideos(mappedVideos);
       }
     } catch (err) {
@@ -1651,7 +1661,9 @@ const AdminSubjectPage = () => {
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                   {videos.map((vid) => {
                     const ytId = getYoutubeId(vid.url);
-                    const coverUrl = ytId 
+                    const coverUrl = vid.thumbnail_url
+                      ? vid.thumbnail_url
+                      : ytId
                       ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`
                       : "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=640";
                     return (
@@ -1673,9 +1685,15 @@ const AdminSubjectPage = () => {
                         </div>
                         <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
                           <div className="space-y-2">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center flex-wrap gap-1.5">
                               <span className="text-[8px] font-black uppercase text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 px-2 py-0.5 rounded border border-indigo-100 dark:border-indigo-900/30">{vid.type}</span>
                               <span className="text-[8px] font-black uppercase text-purple-650 bg-purple-50 dark:bg-purple-950/40 px-2 py-0.5 rounded border border-purple-100 dark:border-purple-900/30">Unit {vid.chapter || '1'}</span>
+                              {vid.playlistId && (
+                                <span className="inline-flex items-center gap-1 text-[8px] font-black uppercase text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-100 dark:border-emerald-900/30">
+                                  <ListVideo className="w-2.5 h-2.5" />
+                                  {vid.playlistTitle ? vid.playlistTitle.slice(0, 22) : 'Playlist'}
+                                </span>
+                              )}
                             </div>
                             <h4 className="font-extrabold text-xs text-slate-800 dark:text-slate-200 leading-snug group-hover:text-indigo-550 dark:group-hover:text-indigo-400 transition-colors duration-150">{vid.title}</h4>
                             <p className="text-[10px] text-slate-400 dark:text-slate-500 font-semibold leading-relaxed line-clamp-2">
@@ -1820,7 +1838,7 @@ const AdminSubjectPage = () => {
                             <td className="py-3.5 px-6 text-center">
                               <div className="flex items-center justify-center gap-2">
                                 <button 
-                                  onClick={() => alert(`Simulating play: ${vid.url}`)}
+                                  onClick={() => handlePlayVideo(vid)}
                                   className="p-1.5 rounded-md hover:bg-indigo-50 dark:hover:bg-indigo-950/30 text-slate-500 hover:text-indigo-650 transition-colors duration-150"
                                 >
                                   <Play className="w-3.5 h-3.5" />
@@ -2382,13 +2400,64 @@ const AdminSubjectPage = () => {
                   <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-0.5">Syllabus category: {currentSubject}</p>
                 </div>
                 <button 
-                  onClick={() => setIsAddVideoOpen(false)}
+                  onClick={() => {
+                    setIsAddVideoOpen(false);
+                    setVideoUploadMode('single');
+                    setPlaylistInitialUrl('');
+                  }}
                   className="p-1 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-350"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
+              {/* Upload Mode Switcher: Single Video vs YouTube Playlist */}
+              <div className="flex items-center gap-2 mt-4 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-fit">
+                <button
+                  type="button"
+                  onClick={() => setVideoUploadMode('single')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-black transition-all ${
+                    videoUploadMode === 'single'
+                      ? 'bg-white dark:bg-slate-950 text-indigo-600 dark:text-indigo-400 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  Single Video
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVideoUploadMode('playlist')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-black transition-all ${
+                    videoUploadMode === 'playlist'
+                      ? 'bg-white dark:bg-slate-950 text-indigo-600 dark:text-indigo-400 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <ListVideo className="w-3.5 h-3.5" />
+                  YouTube Playlist
+                </button>
+              </div>
+
+              {videoUploadMode === 'playlist' ? (
+                <PlaylistImportPanel
+                  initialUrl={playlistInitialUrl}
+                  subject={currentSubject}
+                  defaultClass={videoClass}
+                  onCancel={() => {
+                    setIsAddVideoOpen(false);
+                    setVideoUploadMode('single');
+                    setPlaylistInitialUrl('');
+                  }}
+                  onSuccess={(res) => {
+                    alert(res.message || 'Playlist videos imported successfully!');
+                    setIsAddVideoOpen(false);
+                    setVideoUploadMode('single');
+                    setPlaylistInitialUrl('');
+                    loadRealVideos();
+                  }}
+                />
+              ) : (
               <form onSubmit={handleAddVideoSubmit} className="space-y-4 py-4 text-xs font-bold">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   
@@ -2441,6 +2510,19 @@ const AdminSubjectPage = () => {
                       onChange={(e) => setVideoUrl(e.target.value)}
                       className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-850 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 transition-all duration-200"
                     />
+                    {getYoutubePlaylistId(videoUrl) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlaylistInitialUrl(videoUrl);
+                          setVideoUploadMode('playlist');
+                        }}
+                        className="mt-1 inline-flex items-center gap-1.5 text-[10px] font-black text-indigo-600 dark:text-indigo-400 hover:underline"
+                      >
+                        <ListVideo className="w-3.5 h-3.5" />
+                        Playlist detected! Switch to Playlist Import to upload all videos
+                      </button>
+                    )}
                   </div>
 
                   {/* Field 7: Duration */}
@@ -2511,6 +2593,7 @@ const AdminSubjectPage = () => {
                   </button>
                 </div>
               </form>
+              )}
             </motion.div>
           </div>
         )}
@@ -3271,6 +3354,46 @@ const AdminSubjectPage = () => {
                   {activeVideoToPlay.description || 'No additional syllabus details populated for this lecture slot.'}
                 </p>
               </div>
+
+              {activeVideoToPlay.playlistId && (() => {
+                const siblingVideos = videos
+                  .filter((v) => v.playlistId === activeVideoToPlay.playlistId)
+                  .sort((a, b) => (a.playlistIndex || 9999) - (b.playlistIndex || 9999));
+                if (siblingVideos.length <= 1) return null;
+                return (
+                  <div className="mt-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3">
+                    <div className="flex items-center gap-1.5 text-[10px] font-black text-indigo-500 uppercase tracking-widest mb-2">
+                      <ListVideo className="w-3.5 h-3.5" />
+                      <span>
+                        {activeVideoToPlay.playlistTitle || 'Playlist Videos'} ({siblingVideos.length})
+                      </span>
+                    </div>
+                    <div className="max-h-40 overflow-y-auto space-y-1.5">
+                      {siblingVideos.map((item, idx) => {
+                        const isActive = item.id === activeVideoToPlay.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setActiveVideoToPlay(item)}
+                            className={`w-full flex items-center gap-2.5 p-2 rounded-xl text-left text-xs transition-colors ${
+                              isActive
+                                ? 'bg-indigo-600 text-white font-bold'
+                                : 'bg-white dark:bg-slate-950 hover:bg-indigo-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold'
+                            }`}
+                          >
+                            <span className="text-[10px] font-black opacity-75 w-5 text-center shrink-0">
+                              {item.playlistIndex || idx + 1}
+                            </span>
+                            <span className="truncate flex-1">{item.title}</span>
+                            <span className="text-[10px] opacity-75 shrink-0">{item.duration}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="pt-3 mt-4 border-t border-slate-100 dark:border-slate-900 flex justify-end select-none">
                 <button
