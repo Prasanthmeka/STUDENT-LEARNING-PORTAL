@@ -110,6 +110,9 @@ async function summarizeDocument(text, actionType, language = 'English') {
  * Automatically generate formatted quizzes from admin documents
  */
 async function generateQuizFromText(text, count = 5, subject = 'General Science') {
+  if (!hasOpenAIKey()) {
+    throw new Error('OPENAI_API_KEY is not configured on the server.');
+  }
   try {
     const userPrompt = `Generate a high-quality school quiz from this text material. 
 Subject: ${subject}
@@ -178,6 +181,128 @@ ${text.substring(0, 8000)}`;
   }
 }
 
+function hasOpenAIKey() {
+  const trimmed = (apiKey || '').trim();
+  return Boolean(
+    trimmed &&
+    trimmed !== 'dummy-key' &&
+    trimmed !== 'your_openai_api_key_here' &&
+    !trimmed.startsWith('your_')
+  );
+}
+
+function stripEmbeddedImages(str) {
+  if (!str || typeof str !== 'string') return '';
+  return str.replace(/!\[[^\]]*\]\(data:image\/[^)]+\)/g, '[diagram]').trim();
+}
+
+/**
+ * Extract existing questions (including chemical structures, equations, and diagram bounding boxes)
+ * from page images using OpenAI Vision.
+ */
+async function extractQuestionsFromImages(pageDataUrls = [], subject = 'Science') {
+  if (!hasOpenAIKey()) {
+    throw new Error('OPENAI_API_KEY is not configured on the server.');
+  }
+  if (!Array.isArray(pageDataUrls) || pageDataUrls.length === 0) {
+    throw new Error('No page images provided for visual extraction.');
+  }
+
+  // Process up to 5 pages per request to stay well within token/payload limits
+  const pagesToProcess = pageDataUrls.slice(0, 5);
+
+  const instructionPrompt = `You are an expert OCR and scientific exam digitizer for ${subject}.
+Extract EVERY numbered question visible across the provided document page image(s) verbatim (do NOT invent new questions).
+
+Formatting & Diagram Rules:
+1. Ignore watermarks, brand logos, website URLs, section titles (e.g. "MULTIPLE CHOICE QUESTIONS"), and page numbers.
+2. Recognize option labels in any format: (a)/(b)/(c)/(d), A)/B)/C)/D), A./B./C./D., including 2-column layouts.
+3. Recognize answer keys / solution blocks in any format: "Sol. (c)", "Ans:", "Answer:", "Correct:".
+4. For inline formulas and equations that can be written clearly as text (like rate laws or simple text), transcribe them accurately using Unicode subscripts/superscripts (e.g. H⁺, OH⁻, ²).
+5. CRITICAL FOR DIAGRAMS / CHEMICAL STRUCTURES / GRAPHS:
+   Whenever a question stem, an option (a)-(d), or a solution contains a drawn diagram, chemical structure, reaction scheme, or complex visual formula, ALSO return a tight normalized bounding box [ymin, xmin, ymax, xmax] in integer coordinates 0..1000 relative to that page image (where 0,0 is top-left and 1000,1000 is bottom-right) so the UI can crop the exact figure.
+   - Do NOT include the option letter "(a)" inside an option's bbox if avoidable, just the diagram/structure/formula next to it.
+   - If an option is pure text (like "None of these"), set its "bbox" to null.
+   - If a question has both text and a reaction diagram below it, put the text in "question_text" and the diagram's box in "question_bbox".
+6. Set "is_correct": true on the matching option(s) from the printed solution (or solve it yourself if no answer key is printed).
+
+Return STRICT JSON matching this exact schema:
+{
+  "questions": [
+    {
+      "pageIndex": 0,
+      "question_text": "Identify P in the following reaction",
+      "question_bbox": [180, 320, 290, 520],
+      "question_type": "multiple_choice",
+      "marks": 1,
+      "correct_answer": "C",
+      "explanation": "Ring expansion / rearrangement gives the aromatic alcohol.",
+      "explanation_bbox": [410, 150, 510, 600],
+      "options": [
+        { "text": "", "bbox": [300, 210, 360, 380], "is_correct": false },
+        { "text": "", "bbox": [300, 540, 360, 650], "is_correct": false },
+        { "text": "", "bbox": [370, 210, 420, 360], "is_correct": true },
+        { "text": "None of these", "bbox": null, "is_correct": false }
+      ]
+    }
+  ]
+}`;
+
+  const content = [{ type: 'text', text: instructionPrompt }];
+  pagesToProcess.forEach((dataUrl, idx) => {
+    content.push({ type: 'text', text: `Page ${idx + 1} (pageIndex: ${idx}):` });
+    content.push({
+      type: 'image_url',
+      image_url: { url: dataUrl, detail: 'high' }
+    });
+  });
+
+  try {
+    const response = await openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [
+        { role: 'system', content: 'You are an accurate scientific exam OCR digitizer that outputs strictly valid JSON.' },
+        { role: 'user', content }
+      ],
+      temperature: 0.1,
+      max_tokens: 4000,
+      response_format: { type: 'json_object' }
+    });
+
+    const parsedJson = JSON.parse(response.choices[0].message.content);
+    const rawQuestions = Array.isArray(parsedJson.questions) ? parsedJson.questions : [];
+
+    return rawQuestions.map((q) => {
+      const options = Array.isArray(q.options)
+        ? q.options.map((opt) => ({
+            text: opt.text || '',
+            bbox: Array.isArray(opt.bbox) && opt.bbox.length === 4 ? opt.bbox : null,
+            is_correct: Boolean(opt.is_correct)
+          }))
+        : [];
+
+      const correctLetters = options
+        .map((opt, idx) => (opt.is_correct ? String.fromCharCode(65 + idx) : null))
+        .filter(Boolean);
+
+      return {
+        pageIndex: typeof q.pageIndex === 'number' ? q.pageIndex : 0,
+        question_text: q.question_text || '',
+        question_bbox: Array.isArray(q.question_bbox) && q.question_bbox.length === 4 ? q.question_bbox : null,
+        question_type: q.question_type || 'multiple_choice',
+        marks: q.marks || 1,
+        correct_answer: q.correct_answer || correctLetters.join(', ') || 'A',
+        explanation: q.explanation || '',
+        explanation_bbox: Array.isArray(q.explanation_bbox) && q.explanation_bbox.length === 4 ? q.explanation_bbox : null,
+        options
+      };
+    });
+  } catch (error) {
+    console.error('OpenAI Vision Extraction Error:', error);
+    throw new Error('Visual question extraction failed: ' + error.message);
+  }
+}
+
 /**
  * Generate beautiful, student-friendly educational breakdowns for completed quiz results
  */
@@ -187,11 +312,11 @@ async function explainQuizAnswers(questions, responses) {
       const resp = responses.find(r => r.question_id === q.id) || {};
       return {
         questionNum: idx + 1,
-        questionText: q.question_text,
-        correctAnswer: q.correct_answer || (q.quiz_options && q.quiz_options.find(o => o.is_correct)?.option_text) || '',
+        questionText: stripEmbeddedImages(q.question_text),
+        correctAnswer: stripEmbeddedImages(q.correct_answer || (q.quiz_options && q.quiz_options.find(o => o.is_correct)?.option_text) || ''),
         studentSelectedAnswer: resp.selected_option_id 
-          ? (q.quiz_options && q.quiz_options.find(o => o.id === resp.selected_option_id)?.option_text)
-          : resp.text_response || 'No response',
+          ? stripEmbeddedImages(q.quiz_options && q.quiz_options.find(o => o.id === resp.selected_option_id)?.option_text)
+          : stripEmbeddedImages(resp.text_response) || 'No response',
         isCorrect: !!resp.is_correct
       };
     });
@@ -281,9 +406,11 @@ The output format must be:
 }
 
 module.exports = {
+  hasOpenAIKey,
   getAIChatResponse,
   summarizeDocument,
   generateQuizFromText,
+  extractQuestionsFromImages,
   explainQuizAnswers,
   generateRecommendations
 };

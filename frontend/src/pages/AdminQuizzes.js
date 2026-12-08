@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ClipboardList } from 'lucide-react';
 import { getApiUrl } from '../services/api';
+import RichQuizContent from '../components/RichQuizContent';
+import { renderFileToPageImages, hydrateExtractedVisualQuestions } from '../utils/pdfImageHelper';
 import '../styles/AdminQuizzes.css';
 
 const AdminQuizzes = () => {
@@ -286,30 +288,81 @@ const AdminQuizzes = () => {
     }
 
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      if (quizInfo.question_numbers) {
-        formData.append('question_numbers', quizInfo.question_numbers);
-      }
-      formData.append('use_ai', useAI);
-      formData.append('subject', quizInfo.subject);
+      const isImageFile = file.type?.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(file.name || '');
+      const isPdfFile = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
 
-      // Call backend to extract questions
-      const response = await fetch(`${getApiUrl()}/quizzes/extract-questions`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`
-        },
-        body: formData
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to extract questions');
+      let renderedPages = [];
+      if (isImageFile || isPdfFile) {
+        try {
+          renderedPages = await renderFileToPageImages(file, 5);
+        } catch (renderErr) {
+          console.warn('Could not render document pages:', renderErr);
+        }
       }
 
-      setExtractedQuestions(data.questions);
+      const runVisualExtraction = async (pages) => {
+        const res = await fetch(`${getApiUrl()}/quizzes/extract-visual`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('token')}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            pages,
+            subject: quizInfo.subject,
+            question_numbers: !useAI ? quizInfo.question_numbers : ''
+          })
+        });
+        const vData = await res.json();
+        if (!res.ok) throw new Error(vData.error || 'Visual extraction failed');
+        if (vData.questions && vData.questions.length > 0) {
+          return await hydrateExtractedVisualQuestions(vData.questions, pages);
+        }
+        return [];
+      };
+
+      let finalQuestions = [];
+
+      if (isImageFile && renderedPages.length > 0 && !useAI) {
+        finalQuestions = await runVisualExtraction(renderedPages);
+      } else {
+        const formData = new FormData();
+        formData.append('file', file);
+        if (quizInfo.question_numbers) {
+          formData.append('question_numbers', quizInfo.question_numbers);
+        }
+        formData.append('use_ai', useAI);
+        formData.append('subject', quizInfo.subject);
+
+        const response = await fetch(`${getApiUrl()}/quizzes/extract-questions`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('token')}`
+          },
+          body: formData
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || 'Failed to extract questions');
+        }
+
+        if (data.requires_visual_extraction && renderedPages.length > 0) {
+          const visualQs = await runVisualExtraction(renderedPages);
+          finalQuestions = visualQs.length > 0 ? visualQs : (data.questions || []);
+        } else if (data.source_pages && data.needs_crop && data.questions?.length > 0) {
+          finalQuestions = await hydrateExtractedVisualQuestions(data.questions, data.source_pages);
+        } else {
+          finalQuestions = data.questions || [];
+        }
+      }
+
+      if (finalQuestions.length === 0) {
+        throw new Error('No questions could be extracted from this file.');
+      }
+
+      setExtractedQuestions(finalQuestions);
       setShowConfirmation(true);
       setMessage('');
     } catch (error) {
@@ -525,12 +578,12 @@ const AdminQuizzes = () => {
                     </div>
 
                     <div className="form-group">
-                      <label>Upload Document (PDF, TXT, or DOCX) *</label>
+                      <label>Upload Document or Image (PDF, TXT, DOCX, PNG, JPG) *</label>
                       <div className="file-upload">
                         <input
                           type="file"
                           onChange={handleFileChange}
-                          accept=".pdf,.txt,.docx"
+                          accept=".pdf,.txt,.docx,.png,.jpg,.jpeg,.webp"
                           disabled={loading}
                           id="file-input"
                         />
@@ -539,7 +592,7 @@ const AdminQuizzes = () => {
                         </label>
                       </div>
                       <small>
-                        Format: Numbered questions (1. Question?, 2. Question?, etc.) with options (A) Option, B) Option, etc.)
+                        Supports numbered questions (1., 2.) with options A)/B) or (a)/(b), Answer/Sol. lines, and diagram-based PDF/Image sheets.
                       </small>
                     </div>
 
@@ -633,6 +686,13 @@ const AdminQuizzes = () => {
                           onChange={(e) => handleEditQuestion(qIdx, 'question_text', e.target.value)}
                           disabled={loading}
                         />
+                        {(question.questionImage || question.question_text?.includes('![')) && (
+                          <div style={{ marginTop: '8px' }}>
+                            <RichQuizContent
+                              content={question.questionImage ? `${question.question_text}\n![diagram](${question.questionImage})` : question.question_text}
+                            />
+                          </div>
+                        )}
                       </div>
                       <div className="form-group" style={{ flex: 1 }}>
                         <label>Marks</label>
@@ -651,12 +711,21 @@ const AdminQuizzes = () => {
                         <label>Options</label>
                         {question.options.map((option, oIdx) => (
                           <div key={oIdx} className="option-row">
-                            <input
-                              type="text"
-                              value={option.text}
-                              onChange={(e) => handleEditOption(qIdx, oIdx, 'text', e.target.value)}
-                              disabled={loading}
-                            />
+                            <div style={{ flex: 1 }}>
+                              <input
+                                type="text"
+                                value={option.text}
+                                onChange={(e) => handleEditOption(qIdx, oIdx, 'text', e.target.value)}
+                                disabled={loading}
+                              />
+                              {(option.image || option.text?.includes('![')) && (
+                                <div style={{ marginTop: '6px' }}>
+                                  <RichQuizContent
+                                    content={option.image ? `${option.text}\n![diagram](${option.image})` : option.text}
+                                  />
+                                </div>
+                              )}
+                            </div>
                             <label className="checkbox">
                               <input
                                 type="checkbox"
@@ -938,9 +1007,9 @@ const AdminQuizzes = () => {
                                   </span>
                                 </div>
 
-                                <h4 style={{ margin: '10px 0 15px 0', fontSize: '0.95rem', color: '#fff', fontWeight: 'bold', lineHeight: '1.4' }}>
-                                  {q.question_text}
-                                </h4>
+                                <div style={{ margin: '10px 0 15px 0', fontSize: '0.95rem', color: '#fff', fontWeight: 'bold', lineHeight: '1.4' }}>
+                                  <RichQuizContent content={q.question_text} />
+                                </div>
 
                                 {/* MCQ options */}
                                 {q.question_type === 'multiple_choice' && (
@@ -977,7 +1046,7 @@ const AdminQuizzes = () => {
                                             }}>
                                               {String.fromCharCode(65 + oIdx)}
                                             </span>
-                                            <span>{opt.option_text}</span>
+                                            <RichQuizContent content={opt.option_text} />
                                           </div>
                                           {isCorrect && (
                                             <span style={{ fontSize: '0.7rem', fontWeight: 900, background: 'rgba(76, 175, 80, 0.2)', padding: '2px 6px', borderRadius: '4px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
