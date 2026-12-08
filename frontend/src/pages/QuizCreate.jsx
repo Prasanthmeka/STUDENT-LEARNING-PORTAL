@@ -14,10 +14,20 @@ import {
   FileText,
   AlertCircle,
   RefreshCw,
-  Sparkles
+  Sparkles,
+  Image as ImageIcon,
+  Crop,
+  X
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import CustomSelect from '../components/dashboard/CustomSelect';
+import RichQuizContent, { splitRichTextAndImage } from '../components/RichQuizContent';
+import DiagramCropModal from '../components/DiagramCropModal';
+import {
+  renderFileToPageImages,
+  hydrateExtractedVisualQuestions,
+  resizeImageFileToDataUrl
+} from '../utils/pdfImageHelper';
 
 const QuizCreate = () => {
   const { subjectName } = useParams();
@@ -38,18 +48,35 @@ const QuizCreate = () => {
 
   // --- MANUAL ENTRY STATE ---
   const [manualQuestions, setManualQuestions] = useState([
-    { questionText: '', optionA: '', optionB: '', optionC: '', optionD: '', correctAnswer: 'A', marks: 5, explanation: '' }
+    {
+      questionText: '',
+      questionImage: '',
+      optionA: '',
+      optionAImage: '',
+      optionB: '',
+      optionBImage: '',
+      optionC: '',
+      optionCImage: '',
+      optionD: '',
+      optionDImage: '',
+      correctAnswer: 'A',
+      marks: 5,
+      explanation: ''
+    }
   ]);
 
   // --- FILE UPLOAD & GENERATION STATE ---
   const [uploadedFile, setUploadedFile] = useState(null);
   const [dragActive, setDragActive] = useState(false);
-  const [rangeInput, setRangeInput] = useState('1-5,8-12,20-25');
+  const [rangeInput, setRangeInput] = useState('');
   const [rangeError, setRangeError] = useState('');
+  const [visualMode, setVisualMode] = useState(false);
+  const [sourcePageImages, setSourcePageImages] = useState([]);
+  const [cropTarget, setCropTarget] = useState(null); // { mode: 'manual'|'preview', index, field, label }
 
   const parseRangeInput = (input) => {
     if (!input || !input.trim()) {
-      return { valid: false, error: 'Question range cannot be empty.' };
+      return { valid: true, questions: [] };
     }
     const cleanInput = input.replace(/\s+/g, '');
     const segments = cleanInput.split(',');
@@ -132,11 +159,24 @@ const QuizCreate = () => {
   };
 
   // --- MANUAL METHODS ---
+  const createBlankQuestion = () => ({
+    questionText: '',
+    questionImage: '',
+    optionA: '',
+    optionAImage: '',
+    optionB: '',
+    optionBImage: '',
+    optionC: '',
+    optionCImage: '',
+    optionD: '',
+    optionDImage: '',
+    correctAnswer: 'A',
+    marks: 5,
+    explanation: ''
+  });
+
   const handleAddManualRow = () => {
-    setManualQuestions(prev => [
-      ...prev,
-      { questionText: '', optionA: '', optionB: '', optionC: '', optionD: '', correctAnswer: 'A', marks: 5, explanation: '' }
-    ]);
+    setManualQuestions(prev => [...prev, createBlankQuestion()]);
   };
 
   const handleRemoveManualRow = (index) => {
@@ -156,6 +196,20 @@ const QuizCreate = () => {
     }));
   };
 
+  const handleImageFileAttach = async (mode, index, field, file) => {
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file, 900, 'image/png', 0.9);
+      if (mode === 'manual') {
+        handleManualFieldChange(index, field, dataUrl);
+      } else {
+        handlePreviewFieldChange(index, field, dataUrl);
+      }
+    } catch (err) {
+      setErrorMessage(err.message || 'Failed to attach diagram image.');
+    }
+  };
+
   const handleManualSave = async (e) => {
     e.preventDefault();
     if (!quizTitle.trim() || !quizChapter.trim()) {
@@ -163,11 +217,14 @@ const QuizCreate = () => {
       return;
     }
 
-    // Validate manual questions
+    // Validate manual questions (allow either text OR diagram image)
     for (let i = 0; i < manualQuestions.length; i++) {
       const q = manualQuestions[i];
-      if (!q.questionText.trim() || !q.optionA.trim() || !q.optionB.trim()) {
-        setErrorMessage(`Please fill in the Question Text and Options A/B for Question #${i + 1}.`);
+      const hasQuestion = q.questionText.trim() || q.questionImage;
+      const hasOptA = q.optionA.trim() || q.optionAImage;
+      const hasOptB = q.optionB.trim() || q.optionBImage;
+      if (!hasQuestion || !hasOptA || !hasOptB) {
+        setErrorMessage(`Please provide Question content and Options A/B (text or diagram) for Question #${i + 1}.`);
         return;
       }
     }
@@ -225,6 +282,50 @@ const QuizCreate = () => {
     }
   };
   // --- BACKEND-INTEGRATED FILE GENERATION ---
+  const mapExtractedQuestionsToPreview = (rawQuestions) => {
+    return (rawQuestions || []).map((q) => {
+      const qParts = splitRichTextAndImage(q.question_text || '');
+      const optParts = [0, 1, 2, 3].map((idx) => {
+        const opt = q.options?.[idx];
+        const parsed = splitRichTextAndImage(opt?.text || opt?.option_text || '');
+        return {
+          text: parsed.text,
+          image: opt?.image || parsed.image || ''
+        };
+      });
+
+      let correctAnswer = 'A';
+      if (q.options && q.options.length > 0) {
+        const correctLetters = q.options
+          .map((opt, optIdx) => opt.is_correct ? String.fromCharCode(65 + optIdx) : null)
+          .filter(Boolean);
+        if (correctLetters.length > 0) {
+          correctAnswer = correctLetters.join(', ');
+        } else if (q.correct_answer) {
+          correctAnswer = q.correct_answer;
+        }
+      } else if (q.correct_answer) {
+        correctAnswer = q.correct_answer;
+      }
+
+      return {
+        questionText: qParts.text,
+        questionImage: q.questionImage || qParts.image || '',
+        optionA: optParts[0].text,
+        optionAImage: optParts[0].image,
+        optionB: optParts[1].text,
+        optionBImage: optParts[1].image,
+        optionC: optParts[2].text,
+        optionCImage: optParts[2].image,
+        optionD: optParts[3].text,
+        optionDImage: optParts[3].image,
+        correctAnswer,
+        marks: q.marks || 5,
+        explanation: q.explanation || ''
+      };
+    });
+  };
+
   const handleGenerateFromFile = async (e) => {
     e.preventDefault();
     if (!uploadedFile) {
@@ -251,75 +352,135 @@ const QuizCreate = () => {
     setExtractionProgress(15);
 
     const timer = setInterval(() => {
-      setExtractionProgress(prev => (prev < 85 ? prev + 12 : prev));
-    }, 200);
+      setExtractionProgress(prev => (prev < 85 ? prev + 10 : prev));
+    }, 220);
 
     try {
-      const formData = new FormData();
-      formData.append('file', uploadedFile);
-      formData.append('subject', currentSubject);
-      
-      if (randomGeneration) {
-        formData.append('use_ai', 'true');
-        formData.append('question_numbers', randomCount);
+      const isImageFile = uploadedFile.type?.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(uploadedFile.name || '');
+      const isPdfFile = uploadedFile.type === 'application/pdf' || /\.pdf$/i.test(uploadedFile.name || '');
+
+      let renderedPages = [];
+      if (isImageFile || isPdfFile) {
+        try {
+          renderedPages = await renderFileToPageImages(uploadedFile, 5);
+          setSourcePageImages(renderedPages);
+        } catch (renderErr) {
+          console.warn('Could not render document pages for visual preview:', renderErr);
+          setSourcePageImages([]);
+        }
       } else {
-        formData.append('use_ai', 'false');
-        if (rangeInput) {
-          formData.append('question_numbers', rangeInput);
+        setSourcePageImages([]);
+      }
+
+      const runVisualExtraction = async (pages) => {
+        const res = await fetch(`${getApiUrl()}/quizzes/extract-visual`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('token')}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            pages,
+            subject: currentSubject,
+            question_numbers: !randomGeneration ? rangeInput : ''
+          })
+        });
+        const vData = await res.json();
+        if (!res.ok) {
+          throw new Error(vData.error || 'Visual extraction failed');
         }
-      }
+        if (vData.questions && vData.questions.length > 0) {
+          return await hydrateExtractedVisualQuestions(vData.questions, pages);
+        }
+        return [];
+      };
 
-      const response = await fetch(`${getApiUrl()}/quizzes/extract-questions`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`
-        },
-        body: formData
-      });
+      let finalQuestions = [];
 
-      clearInterval(timer);
-      setExtractionProgress(95);
+      // If image file OR user explicitly enabled Visual Extraction mode on PDF:
+      if ((isImageFile || (isPdfFile && visualMode)) && renderedPages.length > 0) {
+        finalQuestions = await runVisualExtraction(renderedPages);
+        if (randomGeneration && finalQuestions.length > 0) {
+          const targetCount = parseInt(randomCount, 10) || finalQuestions.length;
+          finalQuestions = [...finalQuestions].sort(() => Math.random() - 0.5).slice(0, targetCount);
+        }
+        clearInterval(timer);
+        setExtractionProgress(95);
 
-      const data = await response.json();
+        if (finalQuestions.length === 0) {
+          // Allow admin to manually crop from the loaded page images
+          setGeneratedQuestions([createBlankQuestion()]);
+          setErrorMessage('Auto-detection did not find questions (or OpenAI Vision API key is not configured). Use "Crop from Page" on each field to select diagrams directly.');
+          setExtractionProgress(100);
+          setTimeout(() => {
+            setIsExtracting(false);
+            setShowPreview(true);
+          }, 250);
+          return;
+        }
+      } else {
+        const formData = new FormData();
+        formData.append('file', uploadedFile);
+        formData.append('subject', currentSubject);
 
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to extract questions');
-      }
-
-      // Map backend question format to frontend format
-      const mappedQuestions = (data.questions || []).map((q) => {
-        const optionA = q.options?.[0]?.text || '';
-        const optionB = q.options?.[1]?.text || '';
-        const optionC = q.options?.[2]?.text || '';
-        const optionD = q.options?.[3]?.text || '';
-
-        let correctAnswer = 'A';
-        if (q.options && q.options.length > 0) {
-          const correctLetters = q.options
-            .map((opt, optIdx) => opt.is_correct ? String.fromCharCode(65 + optIdx) : null)
-            .filter(Boolean);
-          if (correctLetters.length > 0) {
-            correctAnswer = correctLetters.join(', ');
-          } else if (q.correct_answer) {
-            correctAnswer = q.correct_answer;
+        if (randomGeneration) {
+          formData.append('use_ai', 'true');
+          formData.append('question_numbers', randomCount);
+        } else {
+          formData.append('use_ai', 'false');
+          if (rangeInput) {
+            formData.append('question_numbers', rangeInput);
           }
-        } else if (q.correct_answer) {
-          correctAnswer = q.correct_answer;
         }
 
-        return {
-          questionText: q.question_text || '',
-          optionA,
-          optionB,
-          optionC,
-          optionD,
-          correctAnswer,
-          marks: q.marks || 5,
-          explanation: q.explanation || ''
-        };
-      });
+        const response = await fetch(`${getApiUrl()}/quizzes/extract-questions`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('token')}`
+          },
+          body: formData
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || 'Failed to extract questions');
+        }
+
+        if (data.requires_visual_extraction && renderedPages.length > 0) {
+          const visualQs = await runVisualExtraction(renderedPages);
+          if (visualQs.length > 0) {
+            finalQuestions = visualQs;
+          } else if (data.questions && data.questions.length > 0) {
+            finalQuestions = data.questions;
+            setErrorMessage('Some options appear to be diagrams. Use "Crop from Page" below to attach missing diagrams.');
+          } else {
+            finalQuestions = [];
+          }
+        } else if (data.source_pages && data.needs_crop && data.questions?.length > 0) {
+          setSourcePageImages(data.source_pages);
+          finalQuestions = await hydrateExtractedVisualQuestions(data.questions, data.source_pages);
+        } else {
+          finalQuestions = data.questions || [];
+        }
+
+        clearInterval(timer);
+        setExtractionProgress(95);
+      }
+
+      const mappedQuestions = mapExtractedQuestionsToPreview(finalQuestions);
 
       if (mappedQuestions.length === 0) {
+        if (renderedPages.length > 0) {
+          setGeneratedQuestions([createBlankQuestion()]);
+          setErrorMessage('No text questions were auto-detected. Use "Crop from Page" to capture diagrams from your document.');
+          setExtractionProgress(100);
+          setTimeout(() => {
+            setIsExtracting(false);
+            setShowPreview(true);
+          }, 250);
+          return;
+        }
         throw new Error('No questions could be extracted from this document.');
       }
 
@@ -642,60 +803,86 @@ const QuizCreate = () => {
                     {/* Question Statement */}
                     <div className="md:col-span-8 space-y-4">
                       <div className="space-y-1.5">
-                        <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Question Text *</label>
-                        <input 
-                          type="text"
-                          placeholder="Enter your assessment question here..."
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Question Text / Diagram *</label>
+                          <label className="inline-flex items-center gap-1 text-[10px] font-black text-indigo-600 dark:text-indigo-400 cursor-pointer hover:underline">
+                            <ImageIcon className="w-3 h-3" />
+                            <span>{q.questionImage ? 'Replace Diagram' : 'Attach Diagram'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => handleImageFileAttach('manual', idx, 'questionImage', e.target.files?.[0])}
+                            />
+                          </label>
+                        </div>
+                        <textarea 
+                          rows={2}
+                          placeholder="Enter your assessment question here (or attach a chemical structure / diagram)..."
                           value={q.questionText}
                           onChange={(e) => handleManualFieldChange(idx, 'questionText', e.target.value)}
-                          required
-                          className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                          className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500 resize-y"
                         />
+                        {q.questionImage && (
+                          <div className="relative inline-block mt-1">
+                            <img src={q.questionImage} alt="Question diagram" className="max-h-36 rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-1 object-contain" />
+                            <button
+                              type="button"
+                              onClick={() => handleManualFieldChange(idx, 'questionImage', '')}
+                              className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-rose-500 text-white flex items-center justify-center shadow"
+                              title="Remove diagram"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Option A *</label>
-                          <input 
-                            type="text" 
-                            placeholder="Option A"
-                            value={q.optionA}
-                            onChange={(e) => handleManualFieldChange(idx, 'optionA', e.target.value)}
-                            required
-                            className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Option B *</label>
-                          <input 
-                            type="text" 
-                            placeholder="Option B"
-                            value={q.optionB}
-                            onChange={(e) => handleManualFieldChange(idx, 'optionB', e.target.value)}
-                            required
-                            className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Option C</label>
-                          <input 
-                            type="text" 
-                            placeholder="Option C"
-                            value={q.optionC}
-                            onChange={(e) => handleManualFieldChange(idx, 'optionC', e.target.value)}
-                            className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Option D</label>
-                          <input 
-                            type="text" 
-                            placeholder="Option D"
-                            value={q.optionD}
-                            onChange={(e) => handleManualFieldChange(idx, 'optionD', e.target.value)}
-                            className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                          />
-                        </div>
+                        {['A', 'B', 'C', 'D'].map((letter) => {
+                          const textField = `option${letter}`;
+                          const imgField = `option${letter}Image`;
+                          const isReq = letter === 'A' || letter === 'B';
+                          return (
+                            <div key={letter} className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="text-[10px] text-slate-450 uppercase tracking-wider block">
+                                  Option {letter}{isReq ? ' *' : ''}
+                                </label>
+                                <label className="inline-flex items-center gap-1 text-[10px] font-black text-indigo-600 dark:text-indigo-400 cursor-pointer hover:underline">
+                                  <ImageIcon className="w-3 h-3" />
+                                  <span>{q[imgField] ? 'Replace' : 'Diagram'}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={(e) => handleImageFileAttach('manual', idx, imgField, e.target.files?.[0])}
+                                  />
+                                </label>
+                              </div>
+                              <input 
+                                type="text" 
+                                placeholder={`Option ${letter} (text or diagram)`}
+                                value={q[textField]}
+                                onChange={(e) => handleManualFieldChange(idx, textField, e.target.value)}
+                                className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                              />
+                              {q[imgField] && (
+                                <div className="relative inline-block mt-1">
+                                  <img src={q[imgField]} alt={`Option ${letter} diagram`} className="max-h-24 rounded-lg border border-slate-200 dark:border-slate-700 bg-white p-1 object-contain" />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleManualFieldChange(idx, imgField, '')}
+                                    className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-rose-500 text-white flex items-center justify-center shadow"
+                                    title="Remove diagram"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -793,7 +980,7 @@ const QuizCreate = () => {
                 <input 
                   type="file"
                   id="quiz-file-upload"
-                  accept=".pdf,.docx,.txt,.doc"
+                  accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.webp"
                   onChange={handleFileChange}
                   className="hidden"
                 />
@@ -808,11 +995,11 @@ const QuizCreate = () => {
                   </div>
                   
                   <span className="block text-xs font-extrabold text-slate-750 dark:text-slate-200 mt-4">
-                    {uploadedFile ? uploadedFile.name : 'Upload Question Bank File'}
+                    {uploadedFile ? uploadedFile.name : 'Upload Question Bank File or Image Sheet'}
                   </span>
                   
                   <span className="block text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase mt-1">
-                    {uploadedFile ? `${(uploadedFile.size / 1024).toFixed(1)} KB` : 'Accepts PDF, DOCX, or TXT documents'}
+                    {uploadedFile ? `${(uploadedFile.size / 1024).toFixed(1)} KB` : 'Accepts PDF, DOCX, TXT, or Question Images (PNG, JPG, WEBP)'}
                   </span>
                 </label>
               </div>
@@ -849,7 +1036,7 @@ const QuizCreate = () => {
                             setRangeError(check.error);
                           }
                         }}
-                        placeholder="Example: 1-5,8-12,20-25"
+                        placeholder="Example: 1-5,8-12 (leave empty to extract all)"
                         className={`w-full p-3 rounded-xl border bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none transition-all duration-300 font-sans text-xs
                           ${rangeError 
                             ? 'border-rose-500 focus:ring-4 focus:ring-rose-500/10 shadow-sm animate-shake' 
@@ -862,8 +1049,29 @@ const QuizCreate = () => {
                         </p>
                       )}
                       <p className="text-[9px] text-slate-400 dark:text-slate-500 font-bold pl-1 uppercase tracking-wider leading-relaxed">
-                        Enter a comma-separated list of ranges or question numbers (e.g., 1-5, 8-12, 20-25).
+                        Enter question numbers/ranges (e.g., 1-5, 8-12) or leave blank to extract all questions.
                       </p>
+                    </div>
+
+                    {/* Visual / Diagram Extraction Toggle */}
+                    <div className="p-4 rounded-2xl bg-indigo-50/40 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/30 flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        id="visual-mode-checkbox"
+                        checked={visualMode}
+                        disabled={randomGeneration}
+                        onChange={(e) => setVisualMode(e.target.checked)}
+                        className="w-4 h-4 mt-0.5 cursor-pointer accent-indigo-600"
+                      />
+                      <div className="space-y-0.5">
+                        <label htmlFor="visual-mode-checkbox" className="text-xs font-black text-slate-800 dark:text-slate-200 cursor-pointer flex items-center gap-1.5">
+                          <Crop className="w-3.5 h-3.5 text-indigo-500" />
+                          Document contains diagrams / chemical structures / equations (Visual Extraction)
+                        </label>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold leading-relaxed">
+                          Automatically crops chemical structures, reaction schemes, and diagrams from PDF/Image sheets into the question & options (supports (a)-(d) and Sol. formats).
+                        </p>
+                      </div>
                     </div>
 
                     {/* Divider OR line */}
@@ -1088,52 +1296,113 @@ const QuizCreate = () => {
                     {/* Live edits */}
                     <div className="md:col-span-8 space-y-4">
                       <div className="space-y-1.5">
-                        <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Question Text</label>
-                        <input 
-                          type="text"
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Question Text / Diagram</label>
+                          <div className="flex items-center gap-3">
+                            {sourcePageImages.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setCropTarget({ mode: 'preview', index: idx, field: 'questionImage', label: `Q${idx + 1} Stem Diagram` })}
+                                className="inline-flex items-center gap-1 text-[10px] font-black text-indigo-600 dark:text-indigo-400 hover:underline"
+                              >
+                                <Crop className="w-3 h-3" />
+                                Crop from Page
+                              </button>
+                            )}
+                            <label className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-600 dark:text-emerald-400 cursor-pointer hover:underline">
+                              <ImageIcon className="w-3 h-3" />
+                              <span>{q.questionImage ? 'Replace Image' : 'Upload Image'}</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => handleImageFileAttach('preview', idx, 'questionImage', e.target.files?.[0])}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                        <textarea 
+                          rows={2}
                           value={q.questionText}
                           onChange={(e) => handlePreviewFieldChange(idx, 'questionText', e.target.value)}
-                          className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                          className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500 resize-y"
                         />
+                        {(q.questionImage || q.questionText) && (
+                          <div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-950/40 border border-slate-200/70 dark:border-slate-800">
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-[9px] font-black uppercase tracking-wider text-slate-400">Student View Preview</span>
+                              {q.questionImage && (
+                                <button
+                                  type="button"
+                                  onClick={() => handlePreviewFieldChange(idx, 'questionImage', '')}
+                                  className="text-[10px] font-bold text-rose-500 hover:underline"
+                                >
+                                  Remove Diagram
+                                </button>
+                              )}
+                            </div>
+                            <RichQuizContent
+                              content={q.questionImage ? `${q.questionText}\n![diagram](${q.questionImage})` : q.questionText}
+                              className="text-xs text-slate-700 dark:text-slate-200"
+                            />
+                          </div>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Option A</label>
-                          <input 
-                            type="text" 
-                            value={q.optionA}
-                            onChange={(e) => handlePreviewFieldChange(idx, 'optionA', e.target.value)}
-                            className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Option B</label>
-                          <input 
-                            type="text" 
-                            value={q.optionB}
-                            onChange={(e) => handlePreviewFieldChange(idx, 'optionB', e.target.value)}
-                            className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Option C</label>
-                          <input 
-                            type="text" 
-                            value={q.optionC}
-                            onChange={(e) => handlePreviewFieldChange(idx, 'optionC', e.target.value)}
-                            className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Option D</label>
-                          <input 
-                            type="text" 
-                            value={q.optionD}
-                            onChange={(e) => handlePreviewFieldChange(idx, 'optionD', e.target.value)}
-                            className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                          />
-                        </div>
+                        {['A', 'B', 'C', 'D'].map((letter) => {
+                          const textField = `option${letter}`;
+                          const imgField = `option${letter}Image`;
+                          return (
+                            <div key={letter} className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Option {letter}</label>
+                                <div className="flex items-center gap-2">
+                                  {sourcePageImages.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setCropTarget({ mode: 'preview', index: idx, field: imgField, label: `Q${idx + 1} Option ${letter}` })}
+                                      className="inline-flex items-center gap-1 text-[10px] font-black text-indigo-600 dark:text-indigo-400 hover:underline"
+                                    >
+                                      <Crop className="w-3 h-3" />
+                                      Crop
+                                    </button>
+                                  )}
+                                  <label className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-600 dark:text-emerald-400 cursor-pointer hover:underline">
+                                    <ImageIcon className="w-3 h-3" />
+                                    <span>{q[imgField] ? 'Replace' : 'Image'}</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      onChange={(e) => handleImageFileAttach('preview', idx, imgField, e.target.files?.[0])}
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+                              <input 
+                                type="text" 
+                                value={q[textField]}
+                                onChange={(e) => handlePreviewFieldChange(idx, textField, e.target.value)}
+                                placeholder={`Option ${letter} text (optional if diagram attached)`}
+                                className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                              />
+                              {q[imgField] && (
+                                <div className="relative inline-block mt-1">
+                                  <img src={q[imgField]} alt={`Option ${letter} diagram`} className="max-h-24 rounded-lg border border-slate-200 dark:border-slate-700 bg-white p-1 object-contain" />
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePreviewFieldChange(idx, imgField, '')}
+                                    className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-rose-500 text-white flex items-center justify-center shadow"
+                                    title="Remove diagram"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -1178,39 +1447,65 @@ const QuizCreate = () => {
             </div>
 
              {/* Bottom Actions Bar */}
-            <div className="flex flex-col sm:flex-row justify-end gap-3 pt-4 select-none">
-              <button 
-                type="button" 
-                onClick={() => { setShowPreview(false); setUploadedFile(null); }}
-                className="order-2 sm:order-1 w-full sm:w-auto py-2.5 px-6 border border-slate-200 dark:border-slate-800 bg-white/90 text-slate-650 hover:bg-slate-50 font-bold rounded-xl text-center"
-              >
-                Discard Assessment
-              </button>
-              
-              <button 
+            <div className="flex flex-col sm:flex-row justify-between gap-3 pt-4 select-none">
+              <button
                 type="button"
-                onClick={handlePublishGeneratedQuiz}
-                disabled={saving}
-                className="order-1 sm:order-2 w-full sm:w-auto py-2.5 px-6 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black uppercase text-xs shadow-md shadow-emerald-600/10 transition-all flex items-center justify-center gap-1.5"
+                onClick={() => setGeneratedQuestions(prev => [...prev, createBlankQuestion()])}
+                className="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-855 bg-white/90 dark:bg-slate-900 hover:bg-slate-50 text-slate-700 dark:text-slate-200 text-xs font-black transition-all"
               >
-                {saving ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    Publishing Quiz...
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle className="w-3.5 h-3.5" />
-                    Save and Publish Generated Quiz
-                  </>
-                )}
+                <Plus className="w-4 h-4 text-indigo-500" />
+                Add Another Question
               </button>
+
+              <div className="flex flex-col sm:flex-row gap-3">
+                <button 
+                  type="button" 
+                  onClick={() => { setShowPreview(false); setUploadedFile(null); setSourcePageImages([]); }}
+                  className="order-2 sm:order-1 w-full sm:w-auto py-2.5 px-6 border border-slate-200 dark:border-slate-800 bg-white/90 text-slate-650 hover:bg-slate-50 font-bold rounded-xl text-center"
+                >
+                  Discard Assessment
+                </button>
+                
+                <button 
+                  type="button"
+                  onClick={handlePublishGeneratedQuiz}
+                  disabled={saving}
+                  className="order-1 sm:order-2 w-full sm:w-auto py-2.5 px-6 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black uppercase text-xs shadow-md shadow-emerald-600/10 transition-all flex items-center justify-center gap-1.5"
+                >
+                  {saving ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      Publishing Quiz...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle className="w-3.5 h-3.5" />
+                      Save and Publish Generated Quiz
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
           </div>
         )}
 
       </div>
+
+      <DiagramCropModal
+        isOpen={Boolean(cropTarget)}
+        pages={sourcePageImages}
+        targetLabel={cropTarget?.label || 'Diagram'}
+        onClose={() => setCropTarget(null)}
+        onConfirmCrop={(croppedDataUrl) => {
+          if (!cropTarget) return;
+          if (cropTarget.mode === 'manual') {
+            handleManualFieldChange(cropTarget.index, cropTarget.field, croppedDataUrl);
+          } else {
+            handlePreviewFieldChange(cropTarget.index, cropTarget.field, croppedDataUrl);
+          }
+        }}
+      />
     </AdminLayout>
   );
 };

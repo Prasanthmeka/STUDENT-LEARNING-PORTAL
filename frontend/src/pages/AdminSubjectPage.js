@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import CustomSelect from '../components/dashboard/CustomSelect';
+import RichQuizContent from '../components/RichQuizContent';
 import { formatSubmissionDate } from '../utils/dateHelper';
 
 // Strict Subjects List validation
@@ -2924,9 +2925,9 @@ const AdminSubjectPage = () => {
                             </span>
                           </div>
 
-                          <h4 className="text-slate-850 dark:text-slate-100 font-extrabold text-xs leading-snug mt-3 mb-4 select-text">
-                            {q.question_text}
-                          </h4>
+                          <div className="text-slate-850 dark:text-slate-100 font-extrabold text-xs leading-snug mt-3 mb-4 select-text">
+                            <RichQuizContent content={q.question_text} />
+                          </div>
 
                           {/* Render Options if MCQ */}
                           {q.question_type === 'multiple_choice' && (
@@ -2951,7 +2952,7 @@ const AdminSubjectPage = () => {
                                       >
                                         {String.fromCharCode(65 + oIdx)}
                                       </span>
-                                      <span>{opt.option_text}</span>
+                                      <RichQuizContent content={opt.option_text} imageClassName="max-h-24" />
                                     </div>
                                     {isCorrect && (
                                       <span className="text-[9px] font-black text-emerald-600 dark:text-emerald-450 uppercase tracking-wider shrink-0 bg-emerald-100/50 dark:bg-emerald-950/30 px-1.5 py-0.5 rounded-md">
@@ -3123,9 +3124,9 @@ const AdminSubjectPage = () => {
                             </div>
                           </div>
 
-                          <h4 className="text-slate-850 dark:text-slate-100 font-extrabold text-xs leading-snug mt-3 mb-4 select-text">
-                            {q.question_text}
-                          </h4>
+                          <div className="text-slate-850 dark:text-slate-100 font-extrabold text-xs leading-snug mt-3 mb-4 select-text">
+                            <RichQuizContent content={q.question_text} />
+                          </div>
 
                           {/* Render Options if MCQ */}
                           {q.question_type === 'multiple_choice' && (
@@ -3156,7 +3157,7 @@ const AdminSubjectPage = () => {
                                       >
                                         {String.fromCharCode(65 + oIdx)}
                                       </span>
-                                      <span>{opt.option_text}</span>
+                                      <RichQuizContent content={opt.option_text} imageClassName="max-h-24" />
                                     </div>
                                   </div>
                                 );

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { quizAPI, getApiUrl } from '../services/api';
 import { formatSubmissionDate } from '../utils/dateHelper';
+import RichQuizContent from '../components/RichQuizContent';
 import '../styles/AdminAnalytics.css';
 
 // Admin Analytics Page - Provides detailed insights into student performance, quiz attempts, and overall platform usage. Admins can view top performers, average scores, pass rates, and drill down into individual quiz attempts to see detailed responses and reset attempts if necessary.
@@ -291,10 +292,10 @@ const AdminAnalytics = () => {
                                 {quizResponses.filter(r => r.quiz_attempt_id === attempt.id).map((resp, i) => (
                                   <div key={resp.id} style={{ background: 'white', padding: '20px', borderRadius: '8px', border: '1px solid #e2e8f0', borderLeft: `4px solid ${resp.is_correct ? '#48bb78' : '#f56565'}`, boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
-                                      <p style={{ color: '#2d3748', fontWeight: '600', fontSize: '16px', margin: 0, flex: 1 }}>
+                                      <div style={{ color: '#2d3748', fontWeight: '600', fontSize: '16px', margin: 0, flex: 1 }}>
                                         <span style={{ color: '#a0aec0', marginRight: '8px' }}>Q{i+1}.</span> 
-                                        {resp.quiz_questions?.question_text}
-                                      </p>
+                                        <RichQuizContent content={resp.quiz_questions?.question_text} />
+                                      </div>
                                       <span style={{ 
                                         background: resp.is_correct ? '#c6f6d5' : '#fed7d7', 
                                         color: resp.is_correct ? '#22543d' : '#822727', 
@@ -311,9 +312,9 @@ const AdminAnalytics = () => {
                                     
                                     <div style={{ background: '#f7fafc', padding: '12px 15px', borderRadius: '6px', border: '1px dashed #cbd5e0' }}>
                                       {resp.quiz_options && (
-                                        <p style={{ margin: 0, color: '#4a5568', fontSize: '14px' }}>
-                                          <strong>Student Selected:</strong> <span style={{ color: resp.is_correct ? '#2f855a' : '#c53030', fontWeight: '500' }}>{resp.quiz_options.option_text}</span>
-                                        </p>
+                                        <div style={{ margin: 0, color: '#4a5568', fontSize: '14px' }}>
+                                          <strong>Student Selected:</strong> <span style={{ color: resp.is_correct ? '#2f855a' : '#c53030', fontWeight: '500' }}><RichQuizContent content={resp.quiz_options.option_text} imageClassName="max-h-24" /></span>
+                                        </div>
                                       )}
                                       {resp.text_response && !resp.text_response.startsWith('[') && (
                                         <p style={{ margin: 0, color: '#4a5568', fontSize: '14px' }}>

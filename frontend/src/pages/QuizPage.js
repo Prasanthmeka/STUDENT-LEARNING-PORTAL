@@ -4,6 +4,7 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import StudentLayout from '../layouts/StudentLayout';
 import PageHeader from '../components/layout/PageHeader';
 import GoBackButton from '../components/layout/GoBackButton';
+import RichQuizContent from '../components/RichQuizContent';
 import {
   Clock,
   ArrowLeft,
@@ -376,9 +377,9 @@ const QuizPage = () => {
                       </div>
 
                       {/* Question text */}
-                      <p className="text-sm font-extrabold text-slate-800 dark:text-white leading-relaxed font-sans mb-4">
-                        {question.question_text}
-                      </p>
+                      <div className="text-sm font-extrabold text-slate-800 dark:text-white leading-relaxed font-sans mb-4">
+                        <RichQuizContent content={question.question_text} />
+                      </div>
 
                       {/* Options listing */}
                       {question.question_type === 'multiple_choice' ? (
@@ -413,7 +414,9 @@ const QuizPage = () => {
                                   {getOptionLetter(oIdx)}
                                 </span>
 
-                                <span className="flex-grow">{option.option_text}</span>
+                                <div className="flex-grow">
+                                  <RichQuizContent content={option.option_text} imageClassName="max-h-28" />
+                                </div>
                               </div>
                             );
                           })}
@@ -512,9 +515,9 @@ const QuizPage = () => {
               </div>
 
               {/* Question Text */}
-              <h3 className="text-base md:text-lg font-black text-slate-800 dark:text-white leading-snug font-sans pt-2">
-                {currentQuestion.question_text}
-              </h3>
+              <div className="text-base md:text-lg font-black text-slate-800 dark:text-white leading-snug font-sans pt-2">
+                <RichQuizContent content={currentQuestion.question_text} />
+              </div>
             </div>
 
             {/* Answer inputs options grid */}
@@ -554,7 +557,9 @@ const QuizPage = () => {
                           }`}>
                           {getOptionLetter(oIdx)}
                         </span>
-                        <span>{option.option_text}</span>
+                        <div className="flex-grow">
+                          <RichQuizContent content={option.option_text} imageClassName="max-h-28" />
+                        </div>
                       </button>
                     );
                   })}

@@ -3,26 +3,62 @@ const supabase = require('../utils/supabase');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
 const { v4: uuidv4 } = require('uuid');
 const multer = require('multer');
-const { extractTextFromDocument, parseQuestionsFromText } = require('../utils/documentParser');
+const { extractTextFromDocument, parseQuestionsFromText, hasIncompleteVisualQuestions } = require('../utils/documentParser');
 
 const router = express.Router();
 
-// Setup multer for file uploads
+// Setup multer for file uploads (PDF, TXT, DOCX, and Question Sheet Images)
 const upload = multer({
   storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const allowedMimes = [
       'application/pdf',
       'text/plain',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'image/png',
+      'image/jpeg',
+      'image/jpg',
+      'image/webp'
     ];
     if (allowedMimes.includes(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('Invalid file type. Allowed: PDF, TXT, DOCX'));
+      cb(new Error('Invalid file type. Allowed: PDF, TXT, DOCX, PNG, JPG, WEBP'));
     }
   }
 });
+
+// Combine optional text + diagram image into Markdown-compatible text column
+const composeRichText = (text, imageUrl) => {
+  const cleanText = (text || '').trim();
+  const cleanImg = (imageUrl || '').trim();
+  if (!cleanImg) return cleanText;
+  const imgTag = `![diagram](${cleanImg})`;
+  return cleanText ? `${cleanText}\n${imgTag}` : imgTag;
+};
+
+// Filter questions array by comma/range string (e.g. "1-5, 8, 10-12")
+const filterByQuestionNumbers = (questions, numbersStr) => {
+  if (!numbersStr || !String(numbersStr).trim()) return questions;
+  const requestedNumbers = new Set();
+  String(numbersStr)
+    .split(',')
+    .forEach((part) => {
+      const trimmed = part.trim();
+      if (trimmed.includes('-')) {
+        const [start, end] = trimmed.split('-').map((n) => parseInt(n.trim(), 10));
+        if (!isNaN(start) && !isNaN(end) && start <= end) {
+          for (let i = start; i <= end; i++) requestedNumbers.add(i);
+        }
+      } else {
+        const num = parseInt(trimmed, 10);
+        if (!isNaN(num)) requestedNumbers.add(num);
+      }
+    });
+  if (requestedNumbers.size === 0) return questions;
+  return questions.filter((_, idx) => requestedNumbers.has(idx + 1));
+};
 
 // Helper to ensure database UTC timestamps have Z indicator
 const normalizeAttempt = (a) => {
@@ -112,7 +148,8 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
       questions.forEach((q, idx) => {
         const questionId = uuidv4();
 
-        const questionText = q.question_text || q.questionText || '';
+        const rawQuestionText = q.question_text || q.questionText || '';
+        const questionText = composeRichText(rawQuestionText, q.questionImage || q.question_image);
         const questionType = q.question_type || q.questionType || 'multiple_choice';
         const marks = q.marks !== undefined ? q.marks : 1;
         const correctAnswer = q.correct_answer || q.correctAnswer || 'A';
@@ -132,16 +169,16 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
           let opts = [];
           if (q.options) {
             opts = q.options.map(opt => ({
-              text: opt.text || opt.option_text || '',
+              text: composeRichText(opt.text || opt.option_text || '', opt.image || opt.image_url),
               is_correct: opt.is_correct || false
             }));
           } else {
             // Check for flat properties from frontend (optionA, optionB, etc.)
             const correctLetters = String(correctAnswer).split(',').map(s => s.trim().toUpperCase());
-            if (q.optionA !== undefined) opts.push({ text: q.optionA, is_correct: correctLetters.includes('A') });
-            if (q.optionB !== undefined) opts.push({ text: q.optionB, is_correct: correctLetters.includes('B') });
-            if (q.optionC !== undefined) opts.push({ text: q.optionC, is_correct: correctLetters.includes('C') });
-            if (q.optionD !== undefined) opts.push({ text: q.optionD, is_correct: correctLetters.includes('D') });
+            if (q.optionA !== undefined || q.optionAImage) opts.push({ text: composeRichText(q.optionA, q.optionAImage), is_correct: correctLetters.includes('A') });
+            if (q.optionB !== undefined || q.optionBImage) opts.push({ text: composeRichText(q.optionB, q.optionBImage), is_correct: correctLetters.includes('B') });
+            if (q.optionC !== undefined || q.optionCImage) opts.push({ text: composeRichText(q.optionC, q.optionCImage), is_correct: correctLetters.includes('C') });
+            if (q.optionD !== undefined || q.optionDImage) opts.push({ text: composeRichText(q.optionD, q.optionDImage), is_correct: correctLetters.includes('D') });
           }
 
           opts.forEach((opt, oIdx) => {
@@ -869,14 +906,63 @@ router.delete('/attempt/:attemptId', authenticateToken, authorizeRole(['admin'])
   }
 });
 
-// Extract Questions from Document
+// Extract Questions from Document (PDF, DOCX, TXT, or Image)
 router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), upload.single('file'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No file uploaded' });
     }
 
-    // Save file temporarily
+    const isImageFile = req.file.mimetype.startsWith('image/');
+    const subject = req.body.subject || 'General Science';
+    const useAi = req.body.use_ai === 'true' || req.body.use_ai === true;
+
+    // Handle uploaded image sheets (PNG/JPG/WEBP) directly via Vision OCR + manual crop fallback
+    if (isImageFile) {
+      const dataUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
+      const { extractQuestionsFromImages, hasOpenAIKey } = require('../utils/openai');
+
+      if (!hasOpenAIKey()) {
+        return res.json({
+          success: true,
+          questions_count: 0,
+          questions: [],
+          manual_crop_only: true,
+          source_pages: [dataUrl],
+          message: 'OpenAI Vision key not configured. Use the interactive page cropper to attach question and option diagrams.'
+        });
+      }
+
+      try {
+        let questions = await extractQuestionsFromImages([dataUrl], subject);
+        if (req.body.question_numbers && !useAi) {
+          questions = filterByQuestionNumbers(questions, req.body.question_numbers);
+        }
+
+        return res.json({
+          success: true,
+          questions_count: questions.length,
+          questions,
+          source_pages: [dataUrl],
+          needs_crop: true,
+          message: questions.length > 0
+            ? `Extracted ${questions.length} visual questions. Review diagrams and answers before publishing.`
+            : 'No questions auto-detected. You can crop questions manually from the uploaded image.'
+        });
+      } catch (visionErr) {
+        return res.json({
+          success: true,
+          questions_count: 0,
+          questions: [],
+          manual_crop_only: true,
+          source_pages: [dataUrl],
+          warning: visionErr.message,
+          message: 'Automatic visual extraction failed; you can crop diagrams manually from the image.'
+        });
+      }
+    }
+
+    // Save non-image document temporarily for text/DOCX extraction
     const fs = require('fs');
     const path = require('path');
     const tempDir = path.join(__dirname, '../temp');
@@ -885,58 +971,85 @@ router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), u
       fs.mkdirSync(tempDir, { recursive: true });
     }
 
-    const tempFilePath = path.join(tempDir, req.file.originalname);
+    const tempFilePath = path.join(tempDir, `${uuidv4()}_${path.basename(req.file.originalname)}`);
     fs.writeFileSync(tempFilePath, req.file.buffer);
 
     try {
-      // Extract text from document
       const text = await extractTextFromDocument(tempFilePath, req.file.mimetype);
+      const isPdf = req.file.mimetype === 'application/pdf';
+      const { generateQuizFromText, hasOpenAIKey } = require('../utils/openai');
 
-      // Parse questions from text (with AI generation fallback if requested)
+      const sampleRandom = (arr, n) => {
+        const copy = [...arr];
+        for (let i = copy.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [copy[i], copy[j]] = [copy[j], copy[i]];
+        }
+        return copy.slice(0, Math.max(1, n));
+      };
+
       let questions = [];
-      if (req.body.use_ai === 'true' || req.body.use_ai === true) {
-        const { generateQuizFromText } = require('../utils/openai');
-        const subject = req.body.subject || 'General Science';
-        const count = parseInt(req.body.question_numbers) || 5;
-        questions = await generateQuizFromText(text, count, subject);
+      let warningMsg = '';
+
+      if (useAi) {
+        const count = parseInt(req.body.question_numbers, 10) || 5;
+        const parsedFromBank = parseQuestionsFromText(text);
+
+        if (hasOpenAIKey()) {
+          try {
+            questions = await generateQuizFromText(text, count, subject);
+          } catch (aiErr) {
+            console.warn('AI quiz generation failed, falling back to local parser:', aiErr.message);
+            warningMsg = aiErr.message;
+            if (parsedFromBank.length > 0) {
+              questions = sampleRandom(parsedFromBank, count);
+            }
+          }
+        } else if (parsedFromBank.length > 0) {
+          // Offline / no-API-key fallback: randomly sample from parsed question bank
+          questions = sampleRandom(parsedFromBank, count);
+        } else if (isPdf) {
+          fs.unlinkSync(tempFilePath);
+          return res.json({
+            success: false,
+            requires_visual_extraction: true,
+            questions_count: 0,
+            questions: [],
+            warning: 'OPENAI_API_KEY is not configured. Switching to visual page cropper.',
+            message: 'PDF appears to contain visual/diagram questions and no OpenAI API key is configured. Switching to interactive page cropper...'
+          });
+        } else {
+          fs.unlinkSync(tempFilePath);
+          return res.status(400).json({
+            error: 'OpenAI API key is not configured for AI generation from raw notes. Uncheck "Generate Random Questions", upload a formatted question bank (1., A)/B) or (a)/(b), Answer:/Sol.), or configure OPENAI_API_KEY in backend/.env.'
+          });
+        }
       } else {
         questions = parseQuestionsFromText(text);
       }
 
-      // Filter by question_numbers if provided (skip in AI mode)
-      if (req.body.question_numbers && !(req.body.use_ai === 'true' || req.body.use_ai === true)) {
-        const numbersStr = req.body.question_numbers;
-        const requestedNumbers = new Set();
-        const parts = numbersStr.split(',');
-
-        parts.forEach(part => {
-          part = part.trim();
-          if (part.includes('-')) {
-            const [start, end] = part.split('-').map(n => parseInt(n.trim(), 10));
-            if (!isNaN(start) && !isNaN(end) && start <= end) {
-              for (let i = start; i <= end; i++) {
-                requestedNumbers.add(i);
-              }
-            }
-          } else {
-            const num = parseInt(part, 10);
-            if (!isNaN(num)) {
-              requestedNumbers.add(num);
-            }
-          }
-        });
-
-        if (requestedNumbers.size > 0) {
-          questions = questions.filter((_, idx) => requestedNumbers.has(idx + 1));
-        }
+      if (req.body.question_numbers && !useAi) {
+        questions = filterByQuestionNumbers(questions, req.body.question_numbers);
       }
 
-      // Cleanup temp file
       fs.unlinkSync(tempFilePath);
 
+      const incompleteVisuals = isPdf && !useAi && hasIncompleteVisualQuestions(questions);
+
       if (questions.length === 0) {
+        if (isPdf) {
+          // Signal frontend to render PDF pages with pdfjs-dist and call /extract-visual
+          return res.json({
+            success: false,
+            requires_visual_extraction: true,
+            questions_count: 0,
+            questions: [],
+            warning: warningMsg || undefined,
+            message: 'PDF appears to contain diagram-based or non-standard text questions. Switching to visual page extraction...'
+          });
+        }
         return res.status(400).json({
-          error: 'No questions found. Please ensure questions are in numbered format (1., 2., etc.) with options (A), B), etc.)'
+          error: 'No questions found. Please ensure questions are in numbered format (1., 2., etc.) with options (A), B) or (a), (b), etc.)'
         });
       }
 
@@ -944,10 +1057,13 @@ router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), u
         success: true,
         questions_count: questions.length,
         questions,
-        message: `Found ${questions.length} questions. Review and confirm before creating quiz.`
+        requires_visual_extraction: incompleteVisuals,
+        warning: warningMsg || undefined,
+        message: incompleteVisuals
+          ? `Found ${questions.length} questions, some with missing diagram options. Enhancing with visual extraction...`
+          : `Found ${questions.length} questions. Review and confirm before creating quiz.`
       });
     } catch (parseError) {
-      // Cleanup on error
       if (fs.existsSync(tempFilePath)) {
         fs.unlinkSync(tempFilePath);
       }
@@ -955,6 +1071,55 @@ router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), u
     }
   } catch (err) {
     res.status(500).json({ error: 'Failed to extract questions: ' + err.message });
+  }
+});
+
+// Extract Visual/Diagram Questions from Rendered Page Images (PDF pages or image sheets)
+router.post('/extract-visual', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+  try {
+    const { pages, question_numbers, subject } = req.body;
+    if (!Array.isArray(pages) || pages.length === 0) {
+      return res.status(400).json({ error: 'No rendered page images provided.' });
+    }
+
+    const { extractQuestionsFromImages, hasOpenAIKey } = require('../utils/openai');
+    if (!hasOpenAIKey()) {
+      return res.json({
+        success: true,
+        questions_count: 0,
+        questions: [],
+        manual_crop_only: true,
+        message: 'OpenAI Vision key not configured. Use the interactive page cropper to attach diagrams.'
+      });
+    }
+
+    try {
+      let questions = await extractQuestionsFromImages(pages, subject || 'Science');
+      if (question_numbers) {
+        questions = filterByQuestionNumbers(questions, question_numbers);
+      }
+
+      return res.json({
+        success: true,
+        questions_count: questions.length,
+        questions,
+        needs_crop: true,
+        message: questions.length > 0
+          ? `Extracted ${questions.length} visual questions. Review and adjust cropped diagrams before publishing.`
+          : 'No questions could be auto-detected from the pages. You can build and crop diagrams manually.'
+      });
+    } catch (visionErr) {
+      return res.json({
+        success: true,
+        questions_count: 0,
+        questions: [],
+        manual_crop_only: true,
+        warning: visionErr.message,
+        message: 'Automatic visual extraction is unavailable; use "Crop from Page" to capture diagrams manually.'
+      });
+    }
+  } catch (err) {
+    res.status(500).json({ error: 'Visual extraction failed: ' + err.message });
   }
 });
 
@@ -1013,11 +1178,12 @@ router.post('/from-document', authenticateToken, authorizeRole(['admin']), async
     for (let idx = 0; idx < questions.length; idx++) {
       const q = questions[idx];
       const questionId = uuidv4();
+      const richQuestionText = composeRichText(q.question_text || q.questionText, q.questionImage || q.question_image);
 
       questionsData.push({
         id: questionId,
         quiz_id: quizId,
-        question_text: q.question_text,
+        question_text: richQuestionText,
         question_type: q.question_type || 'multiple_choice',
         marks: q.marks || 1,
         correct_answer: q.correct_answer,
@@ -1030,7 +1196,7 @@ router.post('/from-document', authenticateToken, authorizeRole(['admin']), async
           optionsData.push({
             id: uuidv4(),
             question_id: questionId,
-            option_text: opt.text,
+            option_text: composeRichText(opt.text || opt.option_text, opt.image || opt.image_url),
             is_correct: opt.is_correct || false,
             order_number: oIdx + 1
           });
