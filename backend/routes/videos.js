@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const supabase = require('../utils/supabase');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
 const { v4: uuidv4 } = require('uuid');
@@ -51,6 +52,54 @@ async function fetchAllVideos(buildQuery) {
 function normalizeSubject(subject) {
   if (!subject || typeof subject !== 'string') return subject;
   return SUBJECT_MAP[subject.trim().toLowerCase()] || subject;
+}
+
+/**
+ * Strips YouTube playlist query parameters (`list`, `index`) from student-facing
+ * video records while preserving an opaque `playlist_group_id` and `playlist_index`
+ * so the portal can still group and order playlists without leaking the YouTube playlist URL.
+ * @param {object} video
+ * @returns {object}
+ */
+function sanitizeVideoForStudent(video) {
+  if (!video || !video.youtube_url) return video;
+
+  const rawUrl = String(video.youtube_url).trim();
+  const listId = extractPlaylistId(rawUrl);
+  const indexMatch = rawUrl.match(/[?&]index=(\d+)/i);
+  const playlistIndex = indexMatch ? parseInt(indexMatch[1], 10) : null;
+
+  let sanitizedUrl = rawUrl;
+  const videoIdMatch = rawUrl.match(
+    /(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{11})/i
+  );
+  const directId = /^[a-zA-Z0-9_-]{11}$/.test(rawUrl) ? rawUrl : null;
+  const videoId = directId || (videoIdMatch ? videoIdMatch[1] : null);
+
+  if (videoId) {
+    sanitizedUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  } else {
+    try {
+      const parsed = new URL(rawUrl);
+      parsed.searchParams.delete('list');
+      parsed.searchParams.delete('index');
+      sanitizedUrl = parsed.toString();
+    } catch {
+      sanitizedUrl = rawUrl
+        .replace(/([?&])list=[^&]+/gi, '$1')
+        .replace(/([?&])index=\d+/gi, '$1')
+        .replace(/[?&]+$/, '');
+    }
+  }
+
+  return {
+    ...video,
+    youtube_url: sanitizedUrl,
+    playlist_group_id: listId
+      ? crypto.createHash('sha256').update(listId).digest('hex').slice(0, 16)
+      : video.playlist_group_id || null,
+    playlist_index: playlistIndex ?? video.playlist_index ?? null
+  };
 }
 
 // Fetch / Preview YouTube Playlist Videos without API Key (Admin Only)
@@ -288,10 +337,10 @@ router.get('/', authenticateToken, async (req, res) => {
             ((sNorm === 'social' || sNorm === 'social studies') && (vNorm === 'social' || vNorm === 'social studies'));
         });
       });
-      return res.json(filtered);
+      return res.json(filtered.map(sanitizeVideoForStudent));
     }
 
-    res.json(data);
+    res.json(req.user && req.user.role === 'student' ? sanitizeVideoForStudent(data) : data);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -313,7 +362,7 @@ router.get('/admin', authenticateToken, authorizeRole(['admin']), async (req, re
       return res.status(400).json({ error: error.message });
     }
 
-    res.json(data);
+    res.json(req.user && req.user.role === 'student' ? sanitizeVideoForStudent(data) : data);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -341,7 +390,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
       }
     }
 
-    res.json(data);
+    res.json(req.user && req.user.role === 'student' ? sanitizeVideoForStudent(data) : data);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

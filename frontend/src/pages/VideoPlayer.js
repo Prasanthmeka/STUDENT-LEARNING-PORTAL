@@ -19,6 +19,7 @@ import {
   getPlaylistMetaFromVideo,
   getYoutubeThumbnail
 } from '../utils/youtubeHelper';
+import CustomYouTubePlayer from '../components/video/CustomYouTubePlayer';
 
 const VideoPlayer = () => {
   const { id } = useParams();
@@ -92,12 +93,6 @@ const VideoPlayer = () => {
     fetchVideo();
   }, [id, isAdmin]);
 
-  // Extract YouTube Embed URL cleanly
-  const getYouTubeEmbedUrl = (url) => {
-    const videoId = getYoutubeId(url);
-    return videoId ? `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0` : null;
-  };
-
   const renderWithLayout = (content) => {
     if (isAdmin) {
       return (
@@ -149,7 +144,7 @@ const VideoPlayer = () => {
     );
   }
 
-  const embedUrl = getYouTubeEmbedUrl(video.youtube_url);
+  const youtubeVideoId = getYoutubeId(video.youtube_url);
   const currentIdx = playlistVideos.findIndex((item) => item.id === video.id);
   const prevVideo = currentIdx > 0 ? playlistVideos[currentIdx - 1] : null;
   const nextVideo =
@@ -179,14 +174,13 @@ const VideoPlayer = () => {
           
           {/* Video Player Box */}
           <div className="bg-slate-950 rounded-3xl border border-slate-900 shadow-premium shadow-indigo-950/15 overflow-hidden aspect-video relative flex items-center justify-center">
-            {video.video_type === 'recorded' && embedUrl ? (
-              <iframe
-                className="w-full h-full border-none"
-                src={embedUrl}
+            {video.video_type === 'recorded' && youtubeVideoId ? (
+              <CustomYouTubePlayer
+                videoId={youtubeVideoId}
                 title={video.title}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-              ></iframe>
+                hasNext={Boolean(nextVideo)}
+                onNext={() => nextVideo && navigateToVideo(nextVideo.id)}
+              />
             ) : video.video_type === 'live' ? (
               <div className="text-center p-8 text-white space-y-4">
                 <span className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-widest bg-rose-500 text-white py-1.5 px-3.5 rounded-full shadow-md animate-pulse">
