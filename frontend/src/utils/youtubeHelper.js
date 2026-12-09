@@ -57,8 +57,8 @@ export function getPlaylistMetaFromVideo(video) {
   }
 
   const url = video.youtube_url || video.url || '';
-  const playlistId = getYoutubePlaylistId(url);
-  const playlistIndex = getYoutubePlaylistIndex(url);
+  const playlistId = video.playlist_group_id || getYoutubePlaylistId(url);
+  const playlistIndex = video.playlist_index ?? getYoutubePlaylistIndex(url);
 
   const rawDesc = video.description || '';
   const tagMatch = rawDesc.match(/^\[Playlist:\s*(.+?)\](?:\r?\n)?/i);
