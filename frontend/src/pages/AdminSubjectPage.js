@@ -22,7 +22,9 @@ import {
   Activity,
   Upload,
   Video,
-  ListVideo
+  ListVideo,
+  ArrowLeft,
+  Layers
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import CustomSelect from '../components/dashboard/CustomSelect';
@@ -108,7 +110,7 @@ const COLORS = {
 const AdminSubjectPage = () => {
   const { subjectName } = useParams();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
 
   // Reactive Theme Accent state
@@ -226,9 +228,13 @@ const AdminSubjectPage = () => {
 
   const handlePlayVideo = (video) => {
     if (!video?.id) return;
+    const backTo =
+      selectedPlaylist && selectedPlaylist !== 'All'
+        ? `/admin/subject/${(subjectName || '').toLowerCase()}?tab=videos&playlist=${encodeURIComponent(selectedPlaylist)}`
+        : `/admin/subject/${(subjectName || '').toLowerCase()}?tab=videos`;
     navigate(`/admin/videos/${video.id}`, {
       state: {
-        backTo: `/admin/subject/${(subjectName || '').toLowerCase()}?tab=videos`
+        backTo
       }
     });
   };
@@ -276,6 +282,25 @@ const AdminSubjectPage = () => {
   const [videoPage, setVideoPage] = useState(1);
   const [selectedVideoIds, setSelectedVideoIds] = useState([]);
   const [deletingBulkVideos, setDeletingBulkVideos] = useState(false);
+  const [selectedPlaylist, setSelectedPlaylist] = useState(() => searchParams.get('playlist') || 'All');
+
+  useEffect(() => {
+    const plParam = searchParams.get('playlist') || 'All';
+    setSelectedPlaylist(plParam);
+  }, [searchParams]);
+
+  const updateSelectedPlaylist = (playlistId) => {
+    setSelectedPlaylist(playlistId);
+    setVideoPage(1);
+    const nextParams = new URLSearchParams(searchParams);
+    if (playlistId && playlistId !== 'All') {
+      nextParams.set('tab', 'videos');
+      nextParams.set('playlist', playlistId);
+    } else {
+      nextParams.delete('playlist');
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
 
   // Material Table local filter states
   const [materialSearch, setMaterialSearch] = useState('');
@@ -714,8 +739,63 @@ const AdminSubjectPage = () => {
   const indexOfFirstRow = indexOfLastRow - rowsPerPage;
   const paginatedStudents = filteredStudents.slice(indexOfFirstRow, indexOfLastRow);
 
+  // Group playlist videos vs standalone videos for Admin Subject Video tab
+  const { adminPlaylists, standaloneAdminVideos, activeAdminPlaylist } = React.useMemo(() => {
+    const map = new Map();
+    const standalone = [];
+
+    videos.forEach((v) => {
+      if (!v.playlistId) {
+        standalone.push(v);
+        return;
+      }
+      if (!map.has(v.playlistId)) {
+        map.set(v.playlistId, {
+          id: v.playlistId,
+          title: v.playlistTitle || 'Course Playlist',
+          videos: [v]
+        });
+      } else {
+        map.get(v.playlistId).videos.push(v);
+      }
+    });
+
+    const playlists = Array.from(map.values()).map((pl) => {
+      const sorted = [...pl.videos].sort(
+        (a, b) => (a.playlistIndex || 999999) - (b.playlistIndex || 999999)
+      );
+      const first = sorted[0];
+      const ytId = getYoutubeId(first?.url);
+      const coverUrl = first?.thumbnail_url
+        ? first.thumbnail_url
+        : ytId
+        ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`
+        : 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=640';
+
+      return {
+        ...pl,
+        count: sorted.length,
+        videos: sorted,
+        coverUrl,
+        description: first?.description || `${sorted.length} lecture videos in this playlist.`
+      };
+    });
+
+    const active =
+      selectedPlaylist && selectedPlaylist !== 'All'
+        ? playlists.find((pl) => pl.id === selectedPlaylist) || null
+        : null;
+
+    return {
+      adminPlaylists: playlists,
+      standaloneAdminVideos: standalone,
+      activeAdminPlaylist: active
+    };
+  }, [videos, selectedPlaylist]);
+
   // 1. Video Table local filtering & pagination
-  const filteredVideos = videos.filter(vid => {
+  const tableSourceVideos = activeAdminPlaylist ? activeAdminPlaylist.videos : videos;
+  const filteredVideos = tableSourceVideos.filter(vid => {
     const matchesSearch = vid.title.toLowerCase().includes(videoSearch.toLowerCase());
     const matchesType = videoTypeFilter === 'All' || vid.type === videoTypeFilter;
     const matchesVis = videoVisFilter === 'All' || vid.title.toLowerCase().includes(videoVisFilter.toLowerCase()) || (videoVisFilter === 'Premium Only' && vid.title.includes('Premium')) || (videoVisFilter === 'Public' && !vid.title.includes('Premium'));
@@ -723,6 +803,14 @@ const AdminSubjectPage = () => {
   });
   const totalVideoPages = Math.max(1, Math.ceil(filteredVideos.length / 5));
   const paginatedVideos = filteredVideos.slice((videoPage - 1) * 5, videoPage * 5);
+  const visibleVideoPageNumbers = (() => {
+    const maxButtons = 5;
+    if (totalVideoPages <= maxButtons) {
+      return Array.from({ length: totalVideoPages }, (_, i) => i + 1);
+    }
+    const start = Math.max(1, Math.min(videoPage - 2, totalVideoPages - maxButtons + 1));
+    return Array.from({ length: maxButtons }, (_, i) => start + i);
+  })();
 
   // 2. Material Table local filtering & pagination
   const filteredMaterials = materials.filter(mat => {
@@ -1709,20 +1797,36 @@ const AdminSubjectPage = () => {
               exit={{ opacity: 0, y: -10 }}
               className="space-y-6"
             >
-              <div className="space-y-3">
+              <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 pl-1">
                   <div className="flex items-center gap-3">
-                    <span className="block text-[10px] font-black text-indigo-500 uppercase tracking-widest">Active Video Lectures Grid</span>
-                    <span className="block text-[10px] font-bold text-slate-400">{videos.length} Lectures Available</span>
+                    <span className="block text-[10px] font-black text-indigo-500 uppercase tracking-widest">
+                      {activeAdminPlaylist ? 'Playlist Lectures Grid' : 'Active Video Lectures & Playlists'}
+                    </span>
+                    <span className="block text-[10px] font-bold text-slate-400">
+                      {activeAdminPlaylist
+                        ? `${activeAdminPlaylist.count} Videos in Playlist`
+                        : `${adminPlaylists.length} Playlist(s) • ${standaloneAdminVideos.length} Single Video(s)`}
+                    </span>
                   </div>
-                  {videos.length > 0 && (
+                  {(activeAdminPlaylist ? activeAdminPlaylist.videos.length > 0 : videos.length > 0) && (
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => toggleSelectAllTargetVideos(videos)}
+                        onClick={() =>
+                          toggleSelectAllTargetVideos(
+                            activeAdminPlaylist ? activeAdminPlaylist.videos : videos
+                          )
+                        }
                         className="py-1.5 px-3 rounded-lg text-[10px] font-black bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition-all border border-slate-200 dark:border-slate-800"
                       >
-                        {areAllTargetVideosSelected(videos) ? 'Deselect All' : `Select All (${videos.length})`}
+                        {areAllTargetVideosSelected(
+                          activeAdminPlaylist ? activeAdminPlaylist.videos : videos
+                        )
+                          ? 'Deselect All'
+                          : `Select All (${
+                              (activeAdminPlaylist ? activeAdminPlaylist.videos : videos).length
+                            })`}
                       </button>
                       {selectedVideoIds.length > 0 && (
                         <>
@@ -1747,80 +1851,278 @@ const AdminSubjectPage = () => {
                     </div>
                   )}
                 </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {videos.map((vid) => {
-                    const ytId = getYoutubeId(vid.url);
-                    const coverUrl = vid.thumbnail_url
-                      ? vid.thumbnail_url
-                      : ytId
-                      ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`
-                      : "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=640";
-                    const isSelected = selectedVideoIds.includes(vid.id);
-                    return (
-                      <div
-                        key={vid.id}
-                        className={`bg-white dark:bg-[#0f172a]/95 rounded-2xl border shadow-saas overflow-hidden flex flex-col justify-between group hover:shadow-lg transition-all duration-300 ${
-                          isSelected
-                            ? 'border-indigo-500 ring-2 ring-indigo-500/30'
-                            : 'border-slate-200 dark:border-indigo-950/20'
-                        }`}
-                      >
-                        <div 
-                          onClick={() => handlePlayVideo(vid)}
-                          className="relative aspect-video bg-slate-900 flex items-center justify-center overflow-hidden cursor-pointer"
+
+                {activeAdminPlaylist ? (
+                  <div className="space-y-4">
+                    {/* Active Playlist Banner */}
+                    <div className="bg-white dark:bg-[#0f172a]/95 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/40 p-4 sm:p-5 shadow-saas flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => updateSelectedPlaylist('All')}
+                          className="inline-flex items-center gap-1.5 text-[11px] font-black text-indigo-600 dark:text-indigo-400 hover:underline"
                         >
-                          <label
-                            onClick={(e) => e.stopPropagation()}
-                            className="absolute top-3 left-3 z-30 flex items-center gap-1.5 bg-slate-950/80 hover:bg-slate-950 text-white px-2 py-1 rounded-lg border border-white/15 cursor-pointer shadow-sm"
-                            title="Select video"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => toggleVideoSelection(vid.id)}
-                              className="w-3.5 h-3.5 rounded accent-indigo-600 cursor-pointer"
-                            />
-                            <span className="text-[9px] font-black uppercase tracking-wider">Select</span>
-                          </label>
-                          <img 
-                            src={coverUrl} 
-                            alt={vid.title} 
-                            className="absolute inset-0 w-full h-full object-cover opacity-60 group-hover:scale-105 transition-transform duration-500" 
-                          />
-                          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent z-10" />
-                          <div className="w-10 h-10 rounded-full bg-indigo-650/90 text-white flex items-center justify-center shadow-lg shadow-indigo-600/40 border border-indigo-500/20 scale-90 group-hover:scale-100 transition-all duration-300 z-20">
-                            <Play className="w-4 h-4 fill-white ml-0.5 stroke-[1.5]" />
-                          </div>
-                          <span className="absolute bottom-3 right-3 text-[9px] font-black bg-slate-950/90 text-white px-2 py-0.5 rounded-md z-20">{vid.duration}</span>
-                        </div>
-                        <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
-                          <div className="space-y-2">
-                            <div className="flex items-center flex-wrap gap-1.5">
-                              <span className="text-[8px] font-black uppercase text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 px-2 py-0.5 rounded border border-indigo-100 dark:border-indigo-900/30">{vid.type}</span>
-                              <span className="text-[8px] font-black uppercase text-purple-650 bg-purple-50 dark:bg-purple-950/40 px-2 py-0.5 rounded border border-purple-100 dark:border-purple-900/30">Unit {vid.chapter || '1'}</span>
-                              {vid.playlistId && (
-                                <span className="inline-flex items-center gap-1 text-[8px] font-black uppercase text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-100 dark:border-emerald-900/30">
-                                  <ListVideo className="w-2.5 h-2.5" />
-                                  {vid.playlistTitle ? vid.playlistTitle.slice(0, 22) : 'Playlist'}
-                                </span>
-                              )}
-                            </div>
-                            <h4 className="font-extrabold text-xs text-slate-800 dark:text-slate-200 leading-snug group-hover:text-indigo-550 dark:group-hover:text-indigo-400 transition-colors duration-150">{vid.title}</h4>
-                            <p className="text-[10px] text-slate-400 dark:text-slate-500 font-semibold leading-relaxed line-clamp-2">
-                              {vid.description || 'No lecture syllabus details populated.'}
-                            </p>
-                          </div>
-                          <button 
-                            onClick={() => handlePlayVideo(vid)}
-                            className="w-full mt-3 py-2 bg-slate-900 dark:bg-slate-950 hover:bg-slate-800 text-white text-[9px] font-black tracking-wider rounded-xl transition-all duration-205 border border-transparent dark:border-indigo-950/20"
-                          >
-                            Watch Lecture
-                          </button>
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          Back to All Playlists & Videos
+                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 px-2.5 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-900/40">
+                            <ListVideo className="w-3 h-3" />
+                            {activeAdminPlaylist.count} {activeAdminPlaylist.count === 1 ? 'Video' : 'Videos'}
+                          </span>
+                          <h3 className="font-black text-sm sm:text-base text-slate-850 dark:text-white truncate">
+                            {activeAdminPlaylist.title}
+                          </h3>
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
+                      {activeAdminPlaylist.videos.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handlePlayVideo(activeAdminPlaylist.videos[0])}
+                          className="inline-flex items-center justify-center gap-1.5 py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-black tracking-wider transition-all shrink-0"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-white" />
+                          Play First Video
+                        </button>
+                      )}
+                    </div>
+
+                    {/* All Videos inside clicked Playlist */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {activeAdminPlaylist.videos.map((vid, idx) => {
+                        const ytId = getYoutubeId(vid.url);
+                        const coverUrl = vid.thumbnail_url
+                          ? vid.thumbnail_url
+                          : ytId
+                          ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`
+                          : "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=640";
+                        const isSelected = selectedVideoIds.includes(vid.id);
+                        const episodeNumber = vid.playlistIndex || idx + 1;
+                        return (
+                          <div
+                            key={vid.id}
+                            className={`bg-white dark:bg-[#0f172a]/95 rounded-2xl border shadow-saas overflow-hidden flex flex-col justify-between group hover:shadow-lg transition-all duration-300 ${
+                              isSelected
+                                ? 'border-indigo-500 ring-2 ring-indigo-500/30'
+                                : 'border-slate-200 dark:border-indigo-950/20'
+                            }`}
+                          >
+                            <div
+                              onClick={() => handlePlayVideo(vid)}
+                              className="relative aspect-video bg-slate-900 flex items-center justify-center overflow-hidden cursor-pointer"
+                            >
+                              <label
+                                onClick={(e) => e.stopPropagation()}
+                                className="absolute top-3 left-3 z-30 flex items-center gap-1.5 bg-slate-950/80 hover:bg-slate-950 text-white px-2 py-1 rounded-lg border border-white/15 cursor-pointer shadow-sm"
+                                title="Select video"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={() => toggleVideoSelection(vid.id)}
+                                  className="w-3.5 h-3.5 rounded accent-indigo-600 cursor-pointer"
+                                />
+                                <span className="text-[9px] font-black uppercase tracking-wider">Select</span>
+                              </label>
+                              <span className="absolute top-3 right-3 z-20 text-[9px] font-black bg-indigo-600/95 text-white px-2 py-0.5 rounded-md shadow">
+                                #{episodeNumber}
+                              </span>
+                              <img
+                                src={coverUrl}
+                                alt={vid.title}
+                                loading="lazy"
+                                className="absolute inset-0 w-full h-full object-cover opacity-60 group-hover:scale-105 transition-transform duration-500"
+                              />
+                              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent z-10" />
+                              <div className="w-10 h-10 rounded-full bg-indigo-650/90 text-white flex items-center justify-center shadow-lg shadow-indigo-600/40 border border-indigo-500/20 scale-90 group-hover:scale-100 transition-all duration-300 z-20">
+                                <Play className="w-4 h-4 fill-white ml-0.5 stroke-[1.5]" />
+                              </div>
+                              <span className="absolute bottom-3 right-3 text-[9px] font-black bg-slate-950/90 text-white px-2 py-0.5 rounded-md z-20">{vid.duration}</span>
+                            </div>
+                            <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
+                              <div className="space-y-2">
+                                <div className="flex items-center flex-wrap gap-1.5">
+                                  <span className="text-[8px] font-black uppercase text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 px-2 py-0.5 rounded border border-indigo-100 dark:border-indigo-900/30">{vid.type}</span>
+                                  <span className="text-[8px] font-black uppercase text-purple-650 bg-purple-50 dark:bg-purple-950/40 px-2 py-0.5 rounded border border-purple-100 dark:border-purple-900/30">Lecture #{episodeNumber}</span>
+                                </div>
+                                <h4 className="font-extrabold text-xs text-slate-800 dark:text-slate-200 leading-snug group-hover:text-indigo-550 dark:group-hover:text-indigo-400 transition-colors duration-150">{vid.title}</h4>
+                                <p className="text-[10px] text-slate-400 dark:text-slate-500 font-semibold leading-relaxed line-clamp-2">
+                                  {vid.description || 'No lecture syllabus details populated.'}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2 mt-3">
+                                <button
+                                  onClick={() => handlePlayVideo(vid)}
+                                  className="flex-1 py-2 bg-slate-900 dark:bg-slate-950 hover:bg-slate-800 text-white text-[9px] font-black tracking-wider rounded-xl transition-all duration-205 border border-transparent dark:border-indigo-950/20"
+                                >
+                                  Watch Lecture
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteVideo(vid.id)}
+                                  className="p-2 rounded-xl border border-rose-200 dark:border-rose-900/40 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+                                  title="Delete video"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {/* Grouped Playlist Cards */}
+                    {adminPlaylists.map((playlist) => {
+                      const allPlaylistSelected = areAllTargetVideosSelected(playlist.videos);
+                      return (
+                        <div
+                          key={playlist.id}
+                          className={`bg-white dark:bg-[#0f172a]/95 rounded-2xl border shadow-saas overflow-hidden flex flex-col justify-between group hover:shadow-lg transition-all duration-300 ${
+                            allPlaylistSelected
+                              ? 'border-indigo-500 ring-2 ring-indigo-500/30'
+                              : 'border-slate-200 dark:border-emerald-950/30 hover:border-emerald-300'
+                          }`}
+                        >
+                          <div
+                            onClick={() => updateSelectedPlaylist(playlist.id)}
+                            className="relative aspect-video bg-slate-900 flex items-center justify-center overflow-hidden cursor-pointer"
+                          >
+                            <label
+                              onClick={(e) => e.stopPropagation()}
+                              className="absolute top-3 left-3 z-30 flex items-center gap-1.5 bg-slate-950/80 hover:bg-slate-950 text-white px-2 py-1 rounded-lg border border-white/15 cursor-pointer shadow-sm"
+                              title="Select all videos in playlist"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={allPlaylistSelected}
+                                onChange={() => toggleSelectAllTargetVideos(playlist.videos)}
+                                className="w-3.5 h-3.5 rounded accent-indigo-600 cursor-pointer"
+                              />
+                              <span className="text-[9px] font-black uppercase tracking-wider">Select All</span>
+                            </label>
+                            <span className="absolute top-3 right-3 z-20 inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-emerald-600/95 text-white px-2.5 py-1 rounded-lg shadow">
+                              <ListVideo className="w-3 h-3" />
+                              {playlist.count} {playlist.count === 1 ? 'Video' : 'Videos'}
+                            </span>
+                            <img
+                              src={playlist.coverUrl}
+                              alt={playlist.title}
+                              loading="lazy"
+                              className="absolute inset-0 w-full h-full object-cover opacity-60 group-hover:scale-105 transition-transform duration-500"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent z-10" />
+                            <div className="w-11 h-11 rounded-full bg-emerald-600/90 text-white flex items-center justify-center shadow-lg shadow-emerald-600/40 border border-emerald-400/30 scale-90 group-hover:scale-100 transition-all duration-300 z-20">
+                              <ListVideo className="w-5 h-5" />
+                            </div>
+                            <span className="absolute bottom-3 left-3 inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-slate-950/90 text-emerald-400 px-2 py-0.5 rounded-md z-20">
+                              <Layers className="w-3 h-3" />
+                              Playlist Series
+                            </span>
+                          </div>
+                          <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
+                            <div className="space-y-2">
+                              <div className="flex items-center flex-wrap gap-1.5">
+                                <span className="inline-flex items-center gap-1 text-[8px] font-black uppercase text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-100 dark:border-emerald-900/30">
+                                  <ListVideo className="w-2.5 h-2.5" />
+                                  Playlist ({playlist.count})
+                                </span>
+                              </div>
+                              <h4
+                                onClick={() => updateSelectedPlaylist(playlist.id)}
+                                className="font-extrabold text-xs text-slate-800 dark:text-slate-200 leading-snug group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors duration-150 cursor-pointer"
+                              >
+                                {playlist.title}
+                              </h4>
+                              <p className="text-[10px] text-slate-400 dark:text-slate-500 font-semibold leading-relaxed line-clamp-2">
+                                {playlist.description}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => updateSelectedPlaylist(playlist.id)}
+                              className="w-full mt-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-[9px] font-black tracking-wider rounded-xl transition-all duration-205 inline-flex items-center justify-center gap-1.5"
+                            >
+                              View All {playlist.count} Videos
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Standalone (Non-Playlist) Video Cards */}
+                    {standaloneAdminVideos.map((vid) => {
+                      const ytId = getYoutubeId(vid.url);
+                      const coverUrl = vid.thumbnail_url
+                        ? vid.thumbnail_url
+                        : ytId
+                        ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`
+                        : "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=640";
+                      const isSelected = selectedVideoIds.includes(vid.id);
+                      return (
+                        <div
+                          key={vid.id}
+                          className={`bg-white dark:bg-[#0f172a]/95 rounded-2xl border shadow-saas overflow-hidden flex flex-col justify-between group hover:shadow-lg transition-all duration-300 ${
+                            isSelected
+                              ? 'border-indigo-500 ring-2 ring-indigo-500/30'
+                              : 'border-slate-200 dark:border-indigo-950/20'
+                          }`}
+                        >
+                          <div 
+                            onClick={() => handlePlayVideo(vid)}
+                            className="relative aspect-video bg-slate-900 flex items-center justify-center overflow-hidden cursor-pointer"
+                          >
+                            <label
+                              onClick={(e) => e.stopPropagation()}
+                              className="absolute top-3 left-3 z-30 flex items-center gap-1.5 bg-slate-950/80 hover:bg-slate-950 text-white px-2 py-1 rounded-lg border border-white/15 cursor-pointer shadow-sm"
+                              title="Select video"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleVideoSelection(vid.id)}
+                                className="w-3.5 h-3.5 rounded accent-indigo-600 cursor-pointer"
+                              />
+                              <span className="text-[9px] font-black uppercase tracking-wider">Select</span>
+                            </label>
+                            <img 
+                              src={coverUrl} 
+                              alt={vid.title} 
+                              loading="lazy"
+                              className="absolute inset-0 w-full h-full object-cover opacity-60 group-hover:scale-105 transition-transform duration-500" 
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent z-10" />
+                            <div className="w-10 h-10 rounded-full bg-indigo-650/90 text-white flex items-center justify-center shadow-lg shadow-indigo-600/40 border border-indigo-500/20 scale-90 group-hover:scale-100 transition-all duration-300 z-20">
+                              <Play className="w-4 h-4 fill-white ml-0.5 stroke-[1.5]" />
+                            </div>
+                            <span className="absolute bottom-3 right-3 text-[9px] font-black bg-slate-950/90 text-white px-2 py-0.5 rounded-md z-20">{vid.duration}</span>
+                          </div>
+                          <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
+                            <div className="space-y-2">
+                              <div className="flex items-center flex-wrap gap-1.5">
+                                <span className="text-[8px] font-black uppercase text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 px-2 py-0.5 rounded border border-indigo-100 dark:border-indigo-900/30">{vid.type}</span>
+                                <span className="text-[8px] font-black uppercase text-purple-650 bg-purple-50 dark:bg-purple-950/40 px-2 py-0.5 rounded border border-purple-100 dark:border-purple-900/30">Unit {vid.chapter || '1'}</span>
+                              </div>
+                              <h4 className="font-extrabold text-xs text-slate-800 dark:text-slate-200 leading-snug group-hover:text-indigo-550 dark:group-hover:text-indigo-400 transition-colors duration-150">{vid.title}</h4>
+                              <p className="text-[10px] text-slate-400 dark:text-slate-500 font-semibold leading-relaxed line-clamp-2">
+                                {vid.description || 'No lecture syllabus details populated.'}
+                              </p>
+                            </div>
+                            <button 
+                              onClick={() => handlePlayVideo(vid)}
+                              className="w-full mt-3 py-2 bg-slate-900 dark:bg-slate-950 hover:bg-slate-800 text-white text-[9px] font-black tracking-wider rounded-xl transition-all duration-205 border border-transparent dark:border-indigo-950/20"
+                            >
+                              Watch Lecture
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* 3. PREMIUM LECTURES MANAGEMENT TABLE */}
@@ -2036,7 +2338,7 @@ const AdminSubjectPage = () => {
                       <ChevronLeft className="w-4 h-4" />
                     </button>
                     <div className="flex items-center gap-1 font-sans">
-                      {Array.from({ length: totalVideoPages }, (_, i) => i + 1).map(page => (
+                      {visibleVideoPageNumbers.map(page => (
                         <button
                           key={page}
                           onClick={() => setVideoPage(page)}

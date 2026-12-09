@@ -116,11 +116,11 @@ const VideoPlayer = () => {
   const backPath = isAdmin
     ? location.state?.backTo ||
       (video?.subject ? `/admin/subject/${video.subject.toLowerCase()}?tab=videos` : '/admin/videos')
-    : '/student/videos';
+    : location.state?.backTo || '/student/videos';
 
   const navigateToVideo = (targetId) => {
     const targetPath = isAdmin ? `/admin/videos/${targetId}` : `/student/videos/${targetId}`;
-    navigate(targetPath, isAdmin ? { state: location.state } : undefined);
+    navigate(targetPath, location.state ? { state: location.state } : undefined);
   };
 
   if (loading) {
