@@ -289,6 +289,16 @@
   transition: all 0.3s;
 }
 
+.btn-watch {
+  background: #6366f1;
+  color: white;
+}
+
+.btn-watch:hover:not(:disabled) {
+  background: #4f46e5;
+  transform: translateY(-2px);
+}
+
 .btn-publish {
   background: #51cf66;
   color: white;

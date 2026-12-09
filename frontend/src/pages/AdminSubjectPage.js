@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import AdminLayout from '../layouts/AdminLayout';
 import { analyticsAPI, userAPI, getApiUrl } from '../services/api';
@@ -108,6 +108,7 @@ const COLORS = {
 const AdminSubjectPage = () => {
   const { subjectName } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
 
   // Reactive Theme Accent state
@@ -165,7 +166,16 @@ const AdminSubjectPage = () => {
   const isValid = VALID_SUBJECTS.includes(currentSubject);
 
   // Core Layout States
-  const [activeTab, setActiveTab] = useState('inventory');
+  const initialTabParam = searchParams.get('tab');
+  const [activeTab, setActiveTab] = useState(
+    ['inventory', 'videos', 'quizzes', 'materials'].includes(initialTabParam) ? initialTabParam : 'inventory'
+  );
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    if (['inventory', 'videos', 'quizzes', 'materials'].includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, [searchParams]);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Table local filters
@@ -214,13 +224,13 @@ const AdminSubjectPage = () => {
   const [loadingAttempts, setLoadingAttempts] = useState(false);
   const [resettingAttemptId, setResettingAttemptId] = useState(null);
 
-  // Video Player Modal States
-  const [activeVideoToPlay, setActiveVideoToPlay] = useState(null);
-  const [showPlayerModal, setShowPlayerModal] = useState(false);
-
   const handlePlayVideo = (video) => {
-    setActiveVideoToPlay(video);
-    setShowPlayerModal(true);
+    if (!video?.id) return;
+    navigate(`/admin/videos/${video.id}`, {
+      state: {
+        backTo: `/admin/subject/${(subjectName || '').toLowerCase()}?tab=videos`
+      }
+    });
   };
 
   // Video Form Fields
@@ -3283,125 +3293,6 @@ const AdminSubjectPage = () => {
                   className="py-2 px-4 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-555 hover:bg-slate-50 dark:hover:bg-slate-900 hover:text-slate-700 dark:hover:text-slate-100 text-[11px] font-bold transition-all cursor-pointer"
                 >
                   Close Response Panel
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* ----------------------------------------------------
-      // DIALOG COMPONENT: PREMIUM VIDEO PLAYER OVERLAY MODAL
-      // ---------------------------------------------------- */}
-      <AnimatePresence>
-        {showPlayerModal && activeVideoToPlay && (
-          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 overflow-y-auto">
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: 15 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 15 }}
-              className="bg-white dark:bg-slate-950 rounded-3xl border border-slate-205 dark:border-indigo-950/20 shadow-2xl max-w-4xl w-full p-5 relative overflow-hidden text-slate-800 dark:text-slate-200 my-8"
-            >
-              <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-blue-500 via-indigo-500 to-purple-500" />
-              
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-900 shrink-0">
-                <div>
-                  <h3 className="font-black text-slate-850 dark:text-slate-100 text-sm tracking-wide font-sans">
-                    LMS Lecture Player
-                  </h3>
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-0.5">
-                    Course Topic: {activeVideoToPlay.title}
-                  </p>
-                </div>
-                <button 
-                  onClick={() => { setShowPlayerModal(false); setActiveVideoToPlay(null); }}
-                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-350 transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Video Player Box */}
-              <div className="mt-4 aspect-video w-full rounded-2xl overflow-hidden bg-black border border-slate-200 dark:border-indigo-950/25 shadow-inner relative">
-                {getYoutubeId(activeVideoToPlay.url) ? (
-                  <iframe
-                    className="w-full h-full"
-                    src={`https://www.youtube.com/embed/${getYoutubeId(activeVideoToPlay.url)}?autoplay=1&rel=0`}
-                    title={activeVideoToPlay.title}
-                    frameBorder="0"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                    allowFullScreen
-                  />
-                ) : (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-slate-400">
-                    <Video className="w-12 h-12 stroke-[1.5] mb-2 text-indigo-500" />
-                    <span className="text-xs font-bold">Playback URL Unsupported</span>
-                    <p className="text-[10px] max-w-xs text-slate-500 mt-1">
-                      This lecture does not contain a standard valid YouTube link. Live stream link: {activeVideoToPlay.url}
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-4 space-y-2 select-text font-semibold">
-                <span className="inline-block px-2.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border border-indigo-150 dark:border-indigo-900/30 text-[9px] font-black uppercase">
-                  {activeVideoToPlay.type} Lecture • {activeVideoToPlay.duration}
-                </span>
-                <h4 className="text-slate-800 dark:text-white text-sm font-black leading-tight font-sans">
-                  {activeVideoToPlay.title}
-                </h4>
-                <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-relaxed font-semibold">
-                  {activeVideoToPlay.description || 'No additional syllabus details populated for this lecture slot.'}
-                </p>
-              </div>
-
-              {activeVideoToPlay.playlistId && (() => {
-                const siblingVideos = videos
-                  .filter((v) => v.playlistId === activeVideoToPlay.playlistId)
-                  .sort((a, b) => (a.playlistIndex || 9999) - (b.playlistIndex || 9999));
-                if (siblingVideos.length <= 1) return null;
-                return (
-                  <div className="mt-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3">
-                    <div className="flex items-center gap-1.5 text-[10px] font-black text-indigo-500 uppercase tracking-widest mb-2">
-                      <ListVideo className="w-3.5 h-3.5" />
-                      <span>
-                        {activeVideoToPlay.playlistTitle || 'Playlist Videos'} ({siblingVideos.length})
-                      </span>
-                    </div>
-                    <div className="max-h-40 overflow-y-auto space-y-1.5">
-                      {siblingVideos.map((item, idx) => {
-                        const isActive = item.id === activeVideoToPlay.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => setActiveVideoToPlay(item)}
-                            className={`w-full flex items-center gap-2.5 p-2 rounded-xl text-left text-xs transition-colors ${
-                              isActive
-                                ? 'bg-indigo-600 text-white font-bold'
-                                : 'bg-white dark:bg-slate-950 hover:bg-indigo-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold'
-                            }`}
-                          >
-                            <span className="text-[10px] font-black opacity-75 w-5 text-center shrink-0">
-                              {item.playlistIndex || idx + 1}
-                            </span>
-                            <span className="truncate flex-1">{item.title}</span>
-                            <span className="text-[10px] opacity-75 shrink-0">{item.duration}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
-
-              <div className="pt-3 mt-4 border-t border-slate-100 dark:border-slate-900 flex justify-end select-none">
-                <button
-                  type="button"
-                  onClick={() => { setShowPlayerModal(false); setActiveVideoToPlay(null); }}
-                  className="py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-555 hover:bg-slate-50 dark:hover:bg-slate-900 text-[11px] font-bold transition-all"
-                >
-                  Close Player
                 </button>
               </div>
             </motion.div>

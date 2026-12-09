@@ -2,7 +2,7 @@ import React from 'react';
 import { ChevronRight, ArrowLeft } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
-const PageHeader = ({ title, subtitle, parentPath, parentLabel, showBackButton = false }) => {
+const PageHeader = ({ title, subtitle, parentPath, parentLabel, hubLabel = 'Student Hub', showBackButton = false }) => {
   const navigate = useNavigate();
 
   return (
@@ -14,7 +14,7 @@ const PageHeader = ({ title, subtitle, parentPath, parentLabel, showBackButton =
         <div className="space-y-2">
           {/* Breadcrumbs */}
           <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-widest">
-            <span>Student Hub</span>
+            <span>{hubLabel}</span>
             <ChevronRight className="w-3 h-3 text-slate-300 shrink-0" />
             {parentLabel && (
               <>

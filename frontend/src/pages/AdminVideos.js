@@ -296,6 +296,13 @@ const AdminVideos = () => {
                   </div>
                   <div className="video-actions">
                     <button
+                      onClick={() => navigate(`/admin/videos/${video.id}`, { state: { backTo: '/admin/videos' } })}
+                      disabled={loading}
+                      className="btn-action btn-watch"
+                    >
+                      ▶ Watch
+                    </button>
+                    <button
                       onClick={() => handlePublish(video.id, video.is_published)}
                       disabled={loading}
                       className={`btn-action ${video.is_published ? 'btn-unpublish' : 'btn-publish'}`}

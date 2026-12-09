@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { videoAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import StudentLayout from '../layouts/StudentLayout';
+import AdminLayout from '../layouts/AdminLayout';
 import PageHeader from '../components/layout/PageHeader';
 import GoBackButton from '../components/layout/GoBackButton';
 import { 
@@ -21,6 +23,9 @@ import {
 const VideoPlayer = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin' || location.pathname.startsWith('/admin');
 
   // Component States
   const [video, setVideo] = useState(null);
@@ -44,8 +49,26 @@ const VideoPlayer = () => {
 
         if (meta.playlistId) {
           try {
-            const allRes = await videoAPI.getVideos();
-            const siblings = (allRes.data || [])
+            let allVideos = [];
+            if (isAdmin) {
+              const [adminRes, publicRes] = await Promise.allSettled([
+                videoAPI.getAdminVideos(),
+                videoAPI.getVideos()
+              ]);
+              const mergedMap = new Map();
+              if (publicRes.status === 'fulfilled') {
+                (publicRes.value.data || []).forEach((v) => mergedMap.set(v.id, v));
+              }
+              if (adminRes.status === 'fulfilled') {
+                (adminRes.value.data || []).forEach((v) => mergedMap.set(v.id, v));
+              }
+              allVideos = Array.from(mergedMap.values());
+            } else {
+              const allRes = await videoAPI.getVideos();
+              allVideos = allRes.data || [];
+            }
+
+            const siblings = allVideos
               .map((v) => ({ ...v, ...getPlaylistMetaFromVideo(v) }))
               .filter((v) => v.playlistId === meta.playlistId)
               .sort((a, b) => (a.playlistIndex || 9999) - (b.playlistIndex || 9999));
@@ -67,7 +90,7 @@ const VideoPlayer = () => {
       }
     };
     fetchVideo();
-  }, [id]);
+  }, [id, isAdmin]);
 
   // Extract YouTube Embed URL cleanly
   const getYouTubeEmbedUrl = (url) => {
@@ -75,33 +98,54 @@ const VideoPlayer = () => {
     return videoId ? `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0` : null;
   };
 
+  const renderWithLayout = (content) => {
+    if (isAdmin) {
+      return (
+        <AdminLayout
+          selectedSubject={video?.subject ? video.subject.toUpperCase() : undefined}
+          searchQuery=""
+          setSearchQuery={() => {}}
+        >
+          {content}
+        </AdminLayout>
+      );
+    }
+    return <StudentLayout>{content}</StudentLayout>;
+  };
+
+  const backPath = isAdmin
+    ? location.state?.backTo ||
+      (video?.subject ? `/admin/subject/${video.subject.toLowerCase()}?tab=videos` : '/admin/videos')
+    : '/student/videos';
+
+  const navigateToVideo = (targetId) => {
+    const targetPath = isAdmin ? `/admin/videos/${targetId}` : `/student/videos/${targetId}`;
+    navigate(targetPath, isAdmin ? { state: location.state } : undefined);
+  };
+
   if (loading) {
-    return (
-      <StudentLayout>
-        <div className="h-[500px] rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-saas skeleton-pulse" />
-      </StudentLayout>
+    return renderWithLayout(
+      <div className="h-[500px] rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-saas skeleton-pulse" />
     );
   }
 
   if (error || !video) {
-    return (
-      <StudentLayout>
-        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-12 text-center shadow-saas max-w-md mx-auto">
-          <div className="w-16 h-16 rounded-full bg-rose-50 dark:bg-rose-950/20 border border-rose-100 dark:border-rose-900 flex items-center justify-center text-rose-500 mx-auto mb-4">
-            <HelpCircle className="w-8 h-8 stroke-1.5" />
-          </div>
-          <h4 className="font-extrabold text-slate-800 dark:text-white text-lg leading-tight">Video Not Found</h4>
-          <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-            The lecture you are looking for might have been unpublished or removed by the instructor.
-          </p>
-          <button 
-            onClick={() => navigate('/student/videos')}
-            className="mt-6 py-2.5 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs tracking-wide transition-smooth shadow-md shadow-indigo-600/10"
-          >
-            Back to Video Hub
-          </button>
+    return renderWithLayout(
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-12 text-center shadow-saas max-w-md mx-auto">
+        <div className="w-16 h-16 rounded-full bg-rose-50 dark:bg-rose-950/20 border border-rose-100 dark:border-rose-900 flex items-center justify-center text-rose-500 mx-auto mb-4">
+          <HelpCircle className="w-8 h-8 stroke-1.5" />
         </div>
-      </StudentLayout>
+        <h4 className="font-extrabold text-slate-800 dark:text-white text-lg leading-tight">Video Not Found</h4>
+        <p className="text-xs text-slate-400 mt-2 leading-relaxed">
+          The lecture you are looking for might have been unpublished or removed by the instructor.
+        </p>
+        <button 
+          onClick={() => navigate(backPath)}
+          className="mt-6 py-2.5 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs tracking-wide transition-smooth shadow-md shadow-indigo-600/10"
+        >
+          {isAdmin ? 'Back to Videos' : 'Back to Video Hub'}
+        </button>
+      </div>
     );
   }
 
@@ -113,16 +157,17 @@ const VideoPlayer = () => {
       ? playlistVideos[currentIdx + 1]
       : null;
 
-  return (
-    <StudentLayout>
-      <GoBackButton to="/student/videos" replace={true} />
+  return renderWithLayout(
+    <>
+      <GoBackButton to={backPath} replace={true} />
 
       {/* Header Panel */}
       <PageHeader 
         title={video.title}
         subtitle={`Subject Course Module: ${video.subject}`}
-        parentLabel="Videos"
-        parentPath="/student/videos"
+        hubLabel={isAdmin ? 'Admin Hub' : 'Student Hub'}
+        parentLabel={isAdmin && video.subject ? video.subject.toUpperCase() : 'Videos'}
+        parentPath={backPath}
         showBackButton={false}
       />
 
@@ -166,7 +211,7 @@ const VideoPlayer = () => {
               <button
                 type="button"
                 disabled={!prevVideo}
-                onClick={() => prevVideo && navigate(`/student/videos/${prevVideo.id}`)}
+                onClick={() => prevVideo && navigateToVideo(prevVideo.id)}
                 className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 transition-smooth"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -178,7 +223,7 @@ const VideoPlayer = () => {
               <button
                 type="button"
                 disabled={!nextVideo}
-                onClick={() => nextVideo && navigate(`/student/videos/${nextVideo.id}`)}
+                onClick={() => nextVideo && navigateToVideo(nextVideo.id)}
                 className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-40 transition-smooth"
               >
                 Next Video
@@ -203,12 +248,21 @@ const VideoPlayer = () => {
               </div>
 
               {/* Action buttons */}
-              <button 
-                onClick={() => navigate('/student/quizzes')}
-                className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-indigo-500 to-indigo-600 text-white font-bold text-xs tracking-wide shadow-md shadow-indigo-500/10 hover:shadow-lg hover:shadow-indigo-500/20 transition-smooth"
-              >
-                Take Related Quiz
-              </button>
+              {isAdmin ? (
+                <button 
+                  onClick={() => navigate(backPath)}
+                  className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-indigo-500 to-indigo-600 text-white font-bold text-xs tracking-wide shadow-md shadow-indigo-500/10 hover:shadow-lg hover:shadow-indigo-500/20 transition-smooth"
+                >
+                  {video.subject ? `Manage ${video.subject}` : 'Manage Videos'}
+                </button>
+              ) : (
+                <button 
+                  onClick={() => navigate('/student/quizzes')}
+                  className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-indigo-500 to-indigo-600 text-white font-bold text-xs tracking-wide shadow-md shadow-indigo-500/10 hover:shadow-lg hover:shadow-indigo-500/20 transition-smooth"
+                >
+                  Take Related Quiz
+                </button>
+              )}
             </div>
 
             <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold leading-relaxed pt-4 font-sans whitespace-pre-line">
@@ -266,7 +320,7 @@ const VideoPlayer = () => {
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => navigate(`/student/videos/${item.id}`)}
+                      onClick={() => navigateToVideo(item.id)}
                       className={`w-full flex items-center gap-3 p-3.5 text-left transition-smooth ${
                         isActive
                           ? 'bg-indigo-50 dark:bg-indigo-950/40 border-l-4 border-indigo-600'
@@ -325,7 +379,7 @@ const VideoPlayer = () => {
           </div>
         </div>
       </div>
-    </StudentLayout>
+    </>
   );
 };
 
