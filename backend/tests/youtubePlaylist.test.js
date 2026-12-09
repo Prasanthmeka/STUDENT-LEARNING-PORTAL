@@ -218,4 +218,202 @@ describe('youtubePlaylist utility', () => {
     expect(parsed.videos).toHaveLength(1);
     expect(parsed.videos[0].videoId).toBe('ddddddddddd');
   });
+
+  test('extractVideosFromYtData parses lockupViewModel and continuationItemViewModel while ignoring comment continuations', () => {
+    const commentToken = Buffer.from('FEcomment_playlist_web_top_level').toString('base64');
+    const nextPageToken = Buffer.from('VLPLLOCKUP123456_PAGE2').toString('base64');
+
+    const ytData = {
+      metadata: { playlistMetadataRenderer: { title: 'Modern Playlist Format' } },
+      contents: {
+        twoColumnBrowseResultsRenderer: {
+          tabs: [
+            {
+              tabRenderer: {
+                content: {
+                  sectionListRenderer: {
+                    contents: [
+                      {
+                        itemSectionRenderer: {
+                          contents: [
+                            {
+                              lockupViewModel: {
+                                contentId: 'vidA1111111',
+                                contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+                                contentImage: {
+                                  thumbnailViewModel: {
+                                    image: {
+                                      sources: [
+                                        { url: 'https://i.ytimg.com/vi/vidA1111111/hqdefault.jpg?sqp=123' }
+                                      ]
+                                    },
+                                    overlays: [
+                                      {
+                                        thumbnailBottomOverlayViewModel: {
+                                          badges: [
+                                            { thumbnailBadgeViewModel: { text: '14:25' } }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                metadata: {
+                                  lockupMetadataViewModel: {
+                                    title: { content: 'Modern Video 1' },
+                                    image: {
+                                      decoratedAvatarViewModel: {
+                                        a11yLabel: 'Go to channel Science Hub'
+                                      }
+                                    }
+                                  }
+                                },
+                                rendererContext: {
+                                  commandContext: {
+                                    onTap: {
+                                      innertubeCommand: {
+                                        watchEndpoint: {
+                                          videoId: 'vidA1111111',
+                                          index: 0
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              continuationItemViewModel: {
+                                continuationCommand: {
+                                  innertubeCommand: {
+                                    continuationCommand: {
+                                      token: nextPageToken
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      panels: [
+        {
+          continuationItemRenderer: {
+            continuationEndpoint: {
+              continuationCommand: { token: commentToken }
+            }
+          }
+        }
+      ]
+    };
+
+    const result = extractVideosFromYtData(ytData, 'PLLOCKUP123456');
+    expect(result.playlistTitle).toBe('Modern Playlist Format');
+    expect(result.videos).toHaveLength(1);
+    expect(result.videos[0]).toMatchObject({
+      videoId: 'vidA1111111',
+      title: 'Modern Video 1',
+      index: 1,
+      durationText: '14:25',
+      durationMinutes: 14,
+      channelTitle: 'Science Hub',
+      thumbnailUrl: 'https://i.ytimg.com/vi/vidA1111111/hqdefault.jpg'
+    });
+    expect(result.continuationToken).toBe(nextPageToken);
+  });
+
+  test('fetchYoutubePlaylist fetches 550+ videos across 6 continuation pages by default', async () => {
+    const makeLockup = (num) => {
+      const id = `vid${String(num).padStart(8, '0')}`;
+      return {
+        lockupViewModel: {
+          contentId: id,
+          contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+          metadata: {
+            lockupMetadataViewModel: {
+              title: { content: `Lecture ${num}` }
+            }
+          },
+          rendererContext: {
+            commandContext: {
+              onTap: {
+                innertubeCommand: {
+                  watchEndpoint: { videoId: id, index: num - 1 }
+                }
+              }
+            }
+          }
+        }
+      };
+    };
+
+    const makeCont = (token) => ({
+      continuationItemViewModel: {
+        continuationCommand: {
+          innertubeCommand: {
+            continuationCommand: { token }
+          }
+        }
+      }
+    });
+
+    const page1Items = Array.from({ length: 100 }, (_, i) => makeLockup(i + 1));
+    page1Items.push(makeCont('PAGE_2_TOKEN'));
+
+    const page1Data = {
+      metadata: { playlistMetadataRenderer: { title: 'Mega Course 550' } },
+      contents: {
+        twoColumnBrowseResultsRenderer: {
+          tabs: [
+            {
+              tabRenderer: {
+                content: {
+                  sectionListRenderer: {
+                    contents: [{ itemSectionRenderer: { contents: page1Items } }]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    };
+
+    axios.get.mockResolvedValueOnce({
+      data: `<script>"INNERTUBE_API_KEY":"TEST_KEY","INNERTUBE_CLIENT_VERSION":"2.0","visitorData":"VIS_1"; var ytInitialData = ${JSON.stringify(
+        page1Data
+      )};</script>`
+    });
+
+    // Pages 2..5 have 100 videos each, Page 6 has 50 videos (total 550)
+    for (let p = 2; p <= 6; p++) {
+      const start = (p - 1) * 100 + 1;
+      const count = p === 6 ? 50 : 100;
+      const items = Array.from({ length: count }, (_, i) => makeLockup(start + i));
+      if (p < 6) items.push(makeCont(`PAGE_${p + 1}_TOKEN`));
+      axios.post.mockResolvedValueOnce({
+        data: {
+          onResponseReceivedActions: [
+            { appendContinuationItemsAction: { continuationItems: items } }
+          ]
+        }
+      });
+    }
+
+    const res = await fetchYoutubePlaylist('https://www.youtube.com/playlist?list=PLMEGA5500000');
+    expect(res.totalCount).toBe(550);
+    expect(res.videos).toHaveLength(550);
+    expect(res.videos[0].videoId).toBe('vid00000001');
+    expect(res.videos[549].videoId).toBe('vid00000550');
+    expect(res.videos[549].index).toBe(550);
+    expect(axios.post).toHaveBeenCalledTimes(5);
+  });
 });

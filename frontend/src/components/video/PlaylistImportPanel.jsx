@@ -302,6 +302,7 @@ const PlaylistImportPanel = ({
                   <img
                     src={vid.thumbnailUrl}
                     alt={vid.title}
+                    loading="lazy"
                     className="w-16 h-10 object-cover rounded-lg border border-slate-200 dark:border-slate-800 shrink-0"
                   />
                   <div className="flex-1 min-w-0">
