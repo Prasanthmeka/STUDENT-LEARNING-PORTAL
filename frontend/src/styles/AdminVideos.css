@@ -224,6 +224,89 @@
   background: rgba(0, 0, 0, 0.3);
 }
 
+.videos-section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.videos-section-header h2 {
+  margin: 0;
+}
+
+.bulk-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-bulk-select,
+.btn-bulk-clear,
+.btn-bulk-delete {
+  padding: 8px 14px;
+  border-radius: 6px;
+  font-size: 0.85em;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  transition: all 0.2s;
+}
+
+.btn-bulk-select,
+.btn-bulk-clear {
+  background: rgba(255, 255, 255, 0.14);
+  color: white;
+}
+
+.btn-bulk-select:hover:not(:disabled),
+.btn-bulk-clear:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.btn-bulk-delete {
+  background: #ff6b6b;
+  border-color: #ff5252;
+  color: white;
+}
+
+.btn-bulk-delete:hover:not(:disabled) {
+  background: #ff5252;
+}
+
+.video-item.selected {
+  border-left-color: #a5b4fc;
+  box-shadow: 0 0 0 2px rgba(165, 180, 252, 0.65);
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.video-item-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.video-select-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8em;
+  font-weight: 600;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.video-select-checkbox {
+  width: 15px;
+  height: 15px;
+  accent-color: #6366f1;
+  cursor: pointer;
+}
+
 .video-info h3 {
   margin: 0 0 10px 0;
   color: white;
@@ -289,6 +372,16 @@
   transition: all 0.3s;
 }
 
+.btn-watch {
+  background: #6366f1;
+  color: white;
+}
+
+.btn-watch:hover:not(:disabled) {
+  background: #4f46e5;
+  transform: translateY(-2px);
+}
+
 .btn-publish {
   background: #51cf66;
   color: white;
@@ -342,6 +435,46 @@
   background: #f8d7da;
   color: #721c24;
   border: 1px solid #f5c6cb;
+}
+
+.playlist-card {
+  border-left-color: #10b981;
+  cursor: pointer;
+}
+
+.playlist-count-badge {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.75em;
+  font-weight: 700;
+}
+
+.playlist-episode-badge {
+  background: rgba(99, 102, 241, 0.25);
+  color: #c7d2fe;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.75em;
+  font-weight: 700;
+}
+
+.btn-playlist-back {
+  background: transparent;
+  border: none;
+  color: #a5b4fc;
+  font-size: 0.85em;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+  margin-bottom: 6px;
+  display: inline-block;
+}
+
+.btn-playlist-back:hover {
+  text-decoration: underline;
 }
 
 @media (max-width: 768px) {

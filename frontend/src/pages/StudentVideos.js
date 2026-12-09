@@ -12,7 +12,10 @@ import {
   Video, 
   Radio, 
   HelpCircle,
-  ListVideo
+  ListVideo,
+  ArrowLeft,
+  ChevronRight,
+  Layers
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import {
@@ -22,7 +25,17 @@ import {
 
 const StudentVideos = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const subjectsMatch = (a, b) => {
+    const aNorm = (a || '').toLowerCase().trim();
+    const bNorm = (b || '').toLowerCase().trim();
+    return (
+      aNorm === bNorm ||
+      ((aNorm === 'social' || aNorm === 'social studies') &&
+        (bNorm === 'social' || bNorm === 'social studies'))
+    );
+  };
 
   const subscribedList = JSON.parse(localStorage.getItem('subscribedSubjects') || '[]');
   const subjectOrder = {
@@ -45,11 +58,10 @@ const StudentVideos = () => {
 
   // Component States
   const [videos, setVideos] = useState([]);
-  const [filteredVideos, setFilteredVideos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState('all');
-  const [selectedPlaylist, setSelectedPlaylist] = useState('All');
+  const [selectedPlaylist, setSelectedPlaylist] = useState(() => searchParams.get('playlist') || 'All');
   const [selectedSubject, setSelectedSubject] = useState(() => {
     const subjectParam = searchParams.get('subject');
     if (subjectParam) {
@@ -65,11 +77,16 @@ const StudentVideos = () => {
   });
 
   useEffect(() => {
-    fetchVideos(selectedSubject, selectedType, searchQuery);
+    const playlistParam = searchParams.get('playlist') || 'All';
+    setSelectedPlaylist(playlistParam);
+  }, [searchParams]);
+
+  useEffect(() => {
+    fetchVideos();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const fetchVideos = async (initialSubject, initialType, initialQuery) => {
+  const fetchVideos = async () => {
     try {
       setLoading(true);
       const response = await videoAPI.getVideos();
@@ -81,18 +98,17 @@ const StudentVideos = () => {
       const filteredRaw = (response.data || [])
         .filter(v => 
           allowed.includes(v.subject?.toUpperCase()) &&
-          subscribed.some(s => {
-            const sNorm = s.toLowerCase();
-            const vNorm = v.subject?.toLowerCase() || '';
-            return sNorm === vNorm || 
-              ((sNorm === 'social' || sNorm === 'social studies') && (vNorm === 'social' || vNorm === 'social studies'));
-          })
+          subscribed.some(s => subjectsMatch(s, v.subject))
         )
         .map(v => {
           const meta = getPlaylistMetaFromVideo(v);
+          const playlistKey = meta.playlistId
+            ? `${meta.playlistId}::${(v.subject || '').toLowerCase().trim()}`
+            : null;
           return {
             ...v,
             playlistId: meta.playlistId,
+            playlistKey,
             playlistIndex: meta.playlistIndex,
             playlistTitle: meta.playlistTitle,
             cleanDescription: meta.cleanDescription
@@ -100,7 +116,6 @@ const StudentVideos = () => {
         });
       
       setVideos(filteredRaw);
-      applyFilters(initialType, initialSubject, initialQuery, 'All', filteredRaw);
     } catch (error) {
       console.error('Failed to fetch videos:', error);
     } finally {
@@ -108,79 +123,148 @@ const StudentVideos = () => {
     }
   };
 
-  const applyFilters = (type, subject, query, playlistId = selectedPlaylist, sourceList = videos) => {
-    let filtered = sourceList;
-
-    // Filter by type
-    if (type !== 'all') {
-      filtered = filtered.filter(v => v.video_type === type);
+  const updatePlaylistSelection = (playlistKey) => {
+    setSelectedPlaylist(playlistKey);
+    const nextParams = new URLSearchParams(searchParams);
+    if (playlistKey && playlistKey !== 'All') {
+      nextParams.set('playlist', playlistKey);
+    } else {
+      nextParams.delete('playlist');
     }
-
-    // Filter by subject
-    if (subject !== 'All') {
-      filtered = filtered.filter(v => v.subject === subject);
-    }
-
-    // Filter by playlist
-    if (playlistId !== 'All') {
-      filtered = filtered
-        .filter(v => v.playlistId === playlistId)
-        .sort((a, b) => (a.playlistIndex || 9999) - (b.playlistIndex || 9999));
-    }
-
-    // Filter by search query
-    if (query.trim() !== '') {
-      const q = query.toLowerCase();
-      filtered = filtered.filter(v => 
-        (v.title || '').toLowerCase().includes(q) || 
-        (v.cleanDescription || v.description || '').toLowerCase().includes(q) ||
-        (v.playlistTitle || '').toLowerCase().includes(q)
-      );
-    }
-
-    setFilteredVideos(filtered);
+    setSearchParams(nextParams, { replace: true });
   };
 
   const handleSearch = (e) => {
-    const val = e.target.value;
-    setSearchQuery(val);
-    applyFilters(selectedType, selectedSubject, val, selectedPlaylist);
+    setSearchQuery(e.target.value);
   };
 
   const handleSubjectChange = (subject) => {
     setSelectedSubject(subject);
-    setSelectedPlaylist('All');
-    applyFilters(selectedType, subject, searchQuery, 'All');
+    updatePlaylistSelection('All');
   };
 
   const handleTypeChange = (type) => {
     setSelectedType(type);
-    applyFilters(type, selectedSubject, searchQuery, selectedPlaylist);
   };
 
-  const handlePlaylistChange = (playlistId) => {
-    setSelectedPlaylist(playlistId);
-    applyFilters(selectedType, selectedSubject, searchQuery, playlistId);
+  const handlePlaylistChange = (playlistKey) => {
+    updatePlaylistSelection(playlistKey);
   };
 
-  // Unique playlists available under current subject filter
+  // Videos matching current type & subject filters (before playlist grouping/search)
+  const typeAndSubjectVideos = React.useMemo(() => {
+    return videos.filter((v) => {
+      if (selectedType !== 'all' && v.video_type !== selectedType) return false;
+      if (selectedSubject !== 'All' && !subjectsMatch(selectedSubject, v.subject)) return false;
+      return true;
+    });
+  }, [videos, selectedType, selectedSubject]);
+
+  // Unique playlists available under current type & subject filters
   const availablePlaylists = React.useMemo(() => {
     const map = new Map();
-    videos.forEach((v) => {
-      if (!v.playlistId) return;
-      if (selectedSubject !== 'All' && v.subject !== selectedSubject) return;
-      if (!map.has(v.playlistId)) {
-        map.set(v.playlistId, {
+    typeAndSubjectVideos.forEach((v) => {
+      if (!v.playlistKey) return;
+      if (!map.has(v.playlistKey)) {
+        map.set(v.playlistKey, {
+          key: v.playlistKey,
           id: v.playlistId,
           title: v.playlistTitle || 'Course Playlist',
-          count: 1
+          subject: v.subject,
+          videos: [v]
         });
       } else {
-        map.get(v.playlistId).count += 1;
+        map.get(v.playlistKey).videos.push(v);
       }
     });
-    return Array.from(map.values());
-  }, [videos, selectedSubject]);
+
+    return Array.from(map.values()).map((pl) => {
+      const sorted = [...pl.videos].sort(
+        (a, b) => (a.playlistIndex || 999999) - (b.playlistIndex || 999999)
+      );
+      const first = sorted[0];
+      const totalDuration = sorted.reduce(
+        (acc, item) => acc + (Number(item.duration_minutes) || 0),
+        0
+      );
+      return {
+        ...pl,
+        count: sorted.length,
+        videos: sorted,
+        coverUrl: getYoutubeThumbnail(first),
+        description:
+          first?.cleanDescription ||
+          `Complete ${pl.subject === 'Social' ? 'Social Studies' : pl.subject} lecture series with ${sorted.length} videos.`,
+        totalDuration
+      };
+    });
+  }, [typeAndSubjectVideos]);
+
+  const activePlaylist = React.useMemo(() => {
+    if (selectedPlaylist === 'All') return null;
+    return availablePlaylists.find((pl) => pl.key === selectedPlaylist) || null;
+  }, [availablePlaylists, selectedPlaylist]);
+
+  // Filtered playlist cards & standalone videos for the top-level view, or videos inside the active playlist
+  const { visiblePlaylists, visibleStandaloneVideos, activePlaylistVideos } = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    if (activePlaylist) {
+      const matched = q
+        ? activePlaylist.videos.filter(
+            (v) =>
+              (v.title || '').toLowerCase().includes(q) ||
+              (v.cleanDescription || v.description || '').toLowerCase().includes(q)
+          )
+        : activePlaylist.videos;
+      return {
+        visiblePlaylists: [],
+        visibleStandaloneVideos: [],
+        activePlaylistVideos: matched
+      };
+    }
+
+    const standalone = typeAndSubjectVideos.filter((v) => !v.playlistKey);
+
+    if (!q) {
+      return {
+        visiblePlaylists: availablePlaylists,
+        visibleStandaloneVideos: standalone,
+        activePlaylistVideos: []
+      };
+    }
+
+    const matchedPlaylists = availablePlaylists.filter(
+      (pl) =>
+        (pl.title || '').toLowerCase().includes(q) ||
+        (pl.description || '').toLowerCase().includes(q) ||
+        (pl.subject || '').toLowerCase().includes(q) ||
+        pl.videos.some(
+          (v) =>
+            (v.title || '').toLowerCase().includes(q) ||
+            (v.cleanDescription || v.description || '').toLowerCase().includes(q)
+        )
+    );
+
+    const matchedStandalone = standalone.filter(
+      (v) =>
+        (v.title || '').toLowerCase().includes(q) ||
+        (v.cleanDescription || v.description || '').toLowerCase().includes(q)
+    );
+
+    return {
+      visiblePlaylists: matchedPlaylists,
+      visibleStandaloneVideos: matchedStandalone,
+      activePlaylistVideos: []
+    };
+  }, [activePlaylist, availablePlaylists, typeAndSubjectVideos, searchQuery]);
+
+  const openVideoInPlayer = (video) => {
+    const backTo = activePlaylist
+      ? `/student/videos?playlist=${encodeURIComponent(activePlaylist.key)}`
+      : '/student/videos';
+    navigate(`/student/videos/${video.id}`, { state: { backTo } });
+  };
 
   const containerVariants = {
     hidden: {},
@@ -318,10 +402,10 @@ const StudentVideos = () => {
               </button>
               {availablePlaylists.map((pl) => (
                 <button
-                  key={pl.id}
-                  onClick={() => handlePlaylistChange(pl.id)}
+                  key={pl.key}
+                  onClick={() => handlePlaylistChange(pl.key)}
                   className={`inline-flex items-center gap-1.5 py-1.5 px-3.5 rounded-full text-xs font-bold border transition-smooth ${
-                    selectedPlaylist === pl.id
+                    selectedPlaylist === pl.key
                       ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                       : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
@@ -343,7 +427,122 @@ const StudentVideos = () => {
             <div key={idx} className="bg-white dark:bg-slate-900 rounded-3xl p-4 border border-slate-200/80 dark:border-slate-800 shadow-saas h-[320px] skeleton-pulse" />
           ))}
         </div>
-      ) : filteredVideos.length === 0 ? (
+      ) : activePlaylist ? (
+        /* Active Playlist Detail View: shows all videos in the clicked playlist */
+        <div className="space-y-6">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-saas flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => handlePlaylistChange('All')}
+                className="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-600 dark:text-indigo-400 hover:underline"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Back to All Playlists & Videos
+              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 px-2.5 py-1 rounded-lg border border-indigo-100 dark:border-indigo-900/40">
+                  {activePlaylist.subject === 'Social' ? 'Social Studies' : activePlaylist.subject}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 px-2.5 py-1 rounded-lg border border-emerald-100 dark:border-emerald-900/40">
+                  <ListVideo className="w-3.5 h-3.5" />
+                  {activePlaylist.count} {activePlaylist.count === 1 ? 'Video' : 'Videos'}
+                </span>
+              </div>
+              <h2 className="font-black text-slate-800 dark:text-white text-xl sm:text-2xl tracking-tight font-sans truncate">
+                {activePlaylist.title}
+              </h2>
+              {activePlaylist.description && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold line-clamp-2">
+                  {activePlaylist.description}
+                </p>
+              )}
+            </div>
+
+            {activePlaylist.videos.length > 0 && (
+              <button
+                type="button"
+                onClick={() => openVideoInPlayer(activePlaylist.videos[0])}
+                className="inline-flex items-center justify-center gap-2 py-3 px-5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold tracking-wide shadow-md shadow-indigo-600/20 transition-smooth shrink-0"
+              >
+                <Play className="w-4 h-4 fill-white" />
+                Start Playlist
+              </button>
+            )}
+          </div>
+
+          {activePlaylistVideos.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-12 text-center shadow-saas max-w-md mx-auto">
+              <div className="w-16 h-16 rounded-full bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-850 flex items-center justify-center text-slate-400 mx-auto mb-4">
+                <HelpCircle className="w-8 h-8 stroke-1.5" />
+              </div>
+              <h4 className="font-extrabold text-slate-800 dark:text-white text-lg leading-tight">
+                No Matching Videos in Playlist
+              </h4>
+              <p className="text-xs text-slate-400 mt-2 leading-relaxed">
+                No lectures in this playlist matched your search query. Try clearing the search box!
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {activePlaylistVideos.map((video, idx) => {
+                const coverUrl = getYoutubeThumbnail(video);
+                const episodeNumber = video.playlistIndex || idx + 1;
+
+                return (
+                  <div
+                    key={video.id}
+                    className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-saas overflow-hidden hover:border-slate-300 dark:hover:border-slate-750 hover:-translate-y-1 transition-smooth flex flex-col h-[340px] group cursor-pointer"
+                    onClick={() => openVideoInPlayer(video)}
+                  >
+                    <div className="relative h-44 bg-slate-900 overflow-hidden shrink-0">
+                      <img
+                        src={coverUrl}
+                        alt={video.title}
+                        loading="lazy"
+                        className="w-full h-full object-cover transition-smooth group-hover:scale-105 opacity-80"
+                      />
+                      <span className="absolute top-3 left-3 text-[10px] font-black uppercase tracking-wider bg-indigo-600/95 backdrop-blur-md text-white py-1 px-2.5 rounded-lg border border-indigo-400/20 shadow-md">
+                        #{episodeNumber}
+                      </span>
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 group-hover:opacity-100 transition-smooth">
+                        <div className="w-12 h-12 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-600/40 border border-indigo-500 scale-90 group-hover:scale-100 transition-smooth">
+                          <Play className="w-5 h-5 fill-white ml-0.5" />
+                        </div>
+                      </div>
+                      <span className="absolute bottom-3 right-3 text-[9px] font-black uppercase tracking-wider bg-black/60 backdrop-blur-md text-white py-1 px-2.5 rounded-lg">
+                        {video.duration_minutes || 20} Mins
+                      </span>
+                    </div>
+
+                    <div className="flex-1 p-5 flex flex-col justify-between">
+                      <div className="space-y-1.5">
+                        <h3 className="font-extrabold text-slate-800 dark:text-white text-base leading-snug line-clamp-2 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-smooth font-sans">
+                          {video.title}
+                        </h3>
+                        <p className="text-xs text-slate-400 dark:text-slate-500 font-semibold leading-normal line-clamp-2">
+                          {video.cleanDescription || video.description || "Learn fundamental subject concepts and step-by-step explanations."}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between border-t border-slate-50 dark:border-slate-800 pt-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wide">
+                        <div className="flex items-center gap-1.5">
+                          <User className="w-3.5 h-3.5 text-slate-300 dark:text-slate-700 shrink-0" />
+                          <span>Lecture {episodeNumber}</span>
+                        </div>
+                        <span className="text-indigo-500 dark:text-indigo-400 font-extrabold hover:underline inline-flex items-center gap-1">
+                          Stream Now
+                          <Play className="w-3 h-3 fill-indigo-500 dark:fill-indigo-400" />
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : visiblePlaylists.length === 0 && visibleStandaloneVideos.length === 0 ? (
         /* Empty State */
         <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-12 text-center shadow-saas max-w-md mx-auto">
           <div className="w-16 h-16 rounded-full bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-850 flex items-center justify-center text-slate-400 mx-auto mb-4">
@@ -375,7 +574,78 @@ const StudentVideos = () => {
           animate="show"
           className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"
         >
-          {filteredVideos.map((video) => {
+          {/* Grouped Playlist Cards */}
+          {visiblePlaylists.map((playlist) => (
+            <motion.div
+              key={playlist.key}
+              variants={cardVariants}
+              whileHover={{ y: -6, boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.05)' }}
+              className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-saas overflow-hidden hover:border-emerald-300 dark:hover:border-emerald-800 transition-smooth flex flex-col h-[340px] group cursor-pointer"
+              onClick={() => handlePlaylistChange(playlist.key)}
+            >
+              <div className="relative h-44 bg-slate-900 overflow-hidden shrink-0">
+                <img
+                  src={playlist.coverUrl}
+                  alt={playlist.title}
+                  loading="lazy"
+                  className="w-full h-full object-cover transition-smooth group-hover:scale-105 opacity-75"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent" />
+
+                <span className="absolute top-3 left-3 text-[9px] font-extrabold uppercase tracking-wider bg-indigo-600/90 backdrop-blur-md text-white py-1 px-2.5 rounded-lg border border-indigo-500/20 shadow-md">
+                  {playlist.subject === 'Social' ? 'Social Studies' : playlist.subject}
+                </span>
+
+                <span className="absolute top-3 right-3 inline-flex items-center gap-1 text-[9px] font-extrabold uppercase tracking-wider bg-emerald-600/95 backdrop-blur-md text-white py-1 px-2.5 rounded-lg border border-emerald-400/20 shadow-md">
+                  <ListVideo className="w-3 h-3 shrink-0" />
+                  {playlist.count} {playlist.count === 1 ? 'Video' : 'Videos'}
+                </span>
+
+                <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white">
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider bg-black/60 backdrop-blur-md py-1 px-2.5 rounded-lg">
+                    <Layers className="w-3.5 h-3.5 text-emerald-400" />
+                    Playlist Series
+                  </span>
+                  {playlist.totalDuration > 0 && (
+                    <span className="text-[9px] font-black uppercase tracking-wider bg-black/60 backdrop-blur-md py-1 px-2.5 rounded-lg">
+                      {playlist.totalDuration} Mins Total
+                    </span>
+                  )}
+                </div>
+
+                <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover:opacity-100 transition-smooth">
+                  <div className="w-12 h-12 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-lg shadow-emerald-600/40 border border-emerald-400 scale-90 group-hover:scale-100 transition-smooth">
+                    <ListVideo className="w-5 h-5" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex-1 p-5 flex flex-col justify-between">
+                <div className="space-y-1.5">
+                  <h3 className="font-extrabold text-slate-800 dark:text-white text-base leading-snug line-clamp-1 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-smooth font-sans">
+                    {playlist.title}
+                  </h3>
+                  <p className="text-xs text-slate-400 dark:text-slate-500 font-semibold leading-normal line-clamp-2">
+                    {playlist.description}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-slate-50 dark:border-slate-800 pt-3 text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wide">
+                  <div className="flex items-center gap-1.5">
+                    <ListVideo className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                    <span>{playlist.count} Lectures</span>
+                  </div>
+                  <span className="text-emerald-600 dark:text-emerald-400 font-extrabold inline-flex items-center gap-1">
+                    View Playlist
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+              </div>
+            </motion.div>
+          ))}
+
+          {/* Standalone (Non-Playlist) Videos */}
+          {visibleStandaloneVideos.map((video) => {
             const coverUrl = getYoutubeThumbnail(video);
             const isLive = video.video_type === 'live';
 
@@ -385,30 +655,20 @@ const StudentVideos = () => {
                 variants={cardVariants}
                 whileHover={{ y: -6, boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.05)' }}
                 className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-saas overflow-hidden hover:border-slate-300 dark:hover:border-slate-750 transition-smooth flex flex-col h-[340px] group cursor-pointer"
-                onClick={() => navigate(`/student/videos/${video.id}`)}
+                onClick={() => openVideoInPlayer(video)}
               >
                 {/* Thumbnail Section */}
                 <div className="relative h-44 bg-slate-900 overflow-hidden shrink-0">
                   <img 
                     src={coverUrl} 
                     alt={video.title} 
+                    loading="lazy"
                     className="w-full h-full object-cover transition-smooth group-hover:scale-105 opacity-80"
                   />
                   {/* Subject Tag */}
                   <span className="absolute top-3 left-3 text-[9px] font-extrabold uppercase tracking-wider bg-indigo-600/90 backdrop-blur-md text-white py-1 px-2.5 rounded-lg border border-indigo-500/20 shadow-md">
                     {video.subject === 'Social' ? 'Social Studies' : video.subject}
                   </span>
-
-                  {/* Playlist Episode Tag */}
-                  {video.playlistId && (
-                    <span className="absolute top-3 right-3 inline-flex items-center gap-1 text-[9px] font-extrabold uppercase tracking-wider bg-emerald-600/90 backdrop-blur-md text-white py-1 px-2.5 rounded-lg border border-emerald-400/20 shadow-md max-w-[55%]">
-                      <ListVideo className="w-3 h-3 shrink-0" />
-                      <span className="truncate">
-                        {video.playlistIndex ? `#${video.playlistIndex} ` : ''}
-                        {video.playlistTitle || 'Playlist'}
-                      </span>
-                    </span>
-                  )}
 
                   {/* Play overlay button (Netflix style) */}
                   <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 group-hover:opacity-100 transition-smooth">

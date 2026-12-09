@@ -18,6 +18,36 @@ const SUBJECT_MAP = {
   'social studies': 'Social'
 };
 
+const INSERT_BATCH_SIZE = 200;
+const DELETE_BATCH_SIZE = 100;
+const SELECT_PAGE_SIZE = 1000;
+
+/**
+ * Fetches all matching rows across Supabase 1000-row pages.
+ * @param {(from: number, to: number) => any} buildQuery
+ * @returns {Promise<{ data: Array, error: any }>}
+ */
+async function fetchAllVideos(buildQuery) {
+  const allRows = [];
+  let from = 0;
+
+  while (true) {
+    const to = from + SELECT_PAGE_SIZE - 1;
+    const { data, error } = await buildQuery(from, to);
+    if (error) {
+      return { data: null, error };
+    }
+    const batch = data || [];
+    allRows.push(...batch);
+    if (batch.length < SELECT_PAGE_SIZE) {
+      break;
+    }
+    from += SELECT_PAGE_SIZE;
+  }
+
+  return { data: allRows, error: null };
+}
+
 function normalizeSubject(subject) {
   if (!subject || typeof subject !== 'string') return subject;
   return SUBJECT_MAP[subject.trim().toLowerCase()] || subject;
@@ -126,13 +156,20 @@ router.post('/playlist', authenticateToken, authorizeRole(['admin']), async (req
       return res.status(400).json({ error: 'No valid YouTube videos found in selection.' });
     }
 
-    const { data, error } = await supabase
-      .from('videos')
-      .insert(rows)
-      .select();
+    const data = [];
+    for (let i = 0; i < rows.length; i += INSERT_BATCH_SIZE) {
+      const batch = rows.slice(i, i + INSERT_BATCH_SIZE);
+      const { data: batchData, error } = await supabase
+        .from('videos')
+        .insert(batch)
+        .select();
 
-    if (error) {
-      return res.status(400).json({ error: error.message });
+      if (error) {
+        return res.status(400).json({ error: error.message });
+      }
+      if (Array.isArray(batchData)) {
+        data.push(...batchData);
+      }
     }
 
     // Trigger a single notification for the uploaded playlist
@@ -221,11 +258,14 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
 // Get All Published Videos
 router.get('/', authenticateToken, async (req, res) => {
   try {
-    const { data, error } = await supabase
-      .from('videos')
-      .select('*')
-      .eq('is_published', true)
-      .order('created_at', { ascending: false });
+    const { data, error } = await fetchAllVideos((from, to) =>
+      supabase
+        .from('videos')
+        .select('*')
+        .eq('is_published', true)
+        .order('created_at', { ascending: false })
+        .range(from, to)
+    );
 
     if (error) {
       return res.status(400).json({ error: error.message });
@@ -260,11 +300,14 @@ router.get('/', authenticateToken, async (req, res) => {
 // Get All Videos for Admin (including unpublished)
 router.get('/admin', authenticateToken, authorizeRole(['admin']), async (req, res) => {
   try {
-    const { data, error } = await supabase
-      .from('videos')
-      .select('*')
-      .eq('uploaded_by', req.user.id)
-      .order('created_at', { ascending: false });
+    const { data, error } = await fetchAllVideos((from, to) =>
+      supabase
+        .from('videos')
+        .select('*')
+        .eq('uploaded_by', req.user.id)
+        .order('created_at', { ascending: false })
+        .range(from, to)
+    );
 
     if (error) {
       return res.status(400).json({ error: error.message });
@@ -331,6 +374,47 @@ router.put('/:id', authenticateToken, authorizeRole(['admin']), async (req, res)
     }
 
     res.json({ message: 'Video updated successfully', video: data[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Bulk Delete Videos (Admin Only)
+router.post('/bulk-delete', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+  try {
+    const { ids } = req.body;
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ error: 'At least one video ID is required.' });
+    }
+
+    const uniqueIds = [...new Set(ids.filter(Boolean))];
+    if (uniqueIds.length === 0) {
+      return res.status(400).json({ error: 'No valid video IDs provided.' });
+    }
+
+    const deletedRows = [];
+    for (let i = 0; i < uniqueIds.length; i += DELETE_BATCH_SIZE) {
+      const idBatch = uniqueIds.slice(i, i + DELETE_BATCH_SIZE);
+      const { data, error } = await supabase
+        .from('videos')
+        .delete()
+        .in('id', idBatch)
+        .eq('uploaded_by', req.user.id)
+        .select('id');
+
+      if (error) {
+        return res.status(400).json({ error: error.message });
+      }
+      if (Array.isArray(data)) {
+        deletedRows.push(...data);
+      }
+    }
+
+    res.json({
+      message: `${deletedRows.length} video(s) deleted successfully`,
+      deletedCount: deletedRows.length,
+      deletedIds: deletedRows.map((row) => row.id)
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

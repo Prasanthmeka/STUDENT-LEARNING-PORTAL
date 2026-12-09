@@ -111,6 +111,7 @@ function AppContent() {
           <Route path="/admin/materials" element={<ProtectedRoute component={<AdminMaterials />} requiredRole="admin" />} />
           <Route path="/admin/quizzes" element={<ProtectedRoute component={<AdminQuizzes />} requiredRole="admin" />} />
           <Route path="/admin/videos" element={<ProtectedRoute component={<AdminVideos />} requiredRole="admin" />} />
+          <Route path="/admin/videos/:id" element={<ProtectedRoute component={<VideoPlayer />} requiredRole="admin" />} />
           <Route path="/admin/analytics" element={<ProtectedRoute component={<AdminAnalytics />} requiredRole="admin" />} />
           <Route path="/admin/users" element={<ProtectedRoute component={<AdminUsers />} requiredRole="admin" />} />
           <Route path="/admin/subject/:subjectName" element={<ProtectedRoute component={<AdminSubjectPage />} requiredRole="admin" />} />

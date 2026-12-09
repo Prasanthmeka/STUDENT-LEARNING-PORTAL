@@ -99,16 +99,18 @@ function parseYtInitialData(html) {
 }
 
 /**
- * Extracts Innertube API key and client version from YouTube HTML.
+ * Extracts Innertube API key, client version, and visitorData from YouTube HTML.
  * @param {string} html
- * @returns {{ apiKey: string|null, clientVersion: string }}
+ * @returns {{ apiKey: string|null, clientVersion: string, visitorData: string|null }}
  */
 function extractInnertubeConfig(html) {
   const apiKeyMatch = html.match(/"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"/);
   const versionMatch = html.match(/"INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"/);
+  const visitorMatch = html.match(/"visitorData"\s*:\s*"([^"]+)"/);
   return {
     apiKey: apiKeyMatch ? apiKeyMatch[1] : null,
-    clientVersion: versionMatch ? versionMatch[1] : '2.20240415.01.00'
+    clientVersion: versionMatch ? versionMatch[1] : '2.20240415.01.00',
+    visitorData: visitorMatch ? visitorMatch[1] : null
   };
 }
 
@@ -172,13 +174,14 @@ function collectByKey(node, targetKey, results = []) {
 }
 
 /**
- * Extracts text from a YouTube runs/simpleText field.
- * @param {object} textObj
+ * Extracts text from a YouTube runs/simpleText/content field.
+ * @param {object|string} textObj
  * @returns {string}
  */
 function readYtText(textObj) {
   if (!textObj) return '';
   if (typeof textObj === 'string') return textObj;
+  if (textObj.content) return textObj.content;
   if (textObj.simpleText) return textObj.simpleText;
   if (Array.isArray(textObj.runs)) {
     return textObj.runs.map((r) => r.text || '').join('');
@@ -187,7 +190,175 @@ function readYtText(textObj) {
 }
 
 /**
- * Extracts playlist metadata and video items from ytInitialData or continuation JSON.
+ * Checks whether a decoded continuation token belongs to comments rather than playlist items.
+ * @param {string} token
+ * @returns {boolean}
+ */
+function isCommentContinuationToken(token) {
+  if (!token || typeof token !== 'string') return false;
+  try {
+    const decoded = Buffer.from(decodeURIComponent(token), 'base64').toString('utf8');
+    return decoded.includes('FEcomment_');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Extracts a continuation token from a continuationItemRenderer or continuationItemViewModel.
+ * @param {object} node
+ * @returns {string|null}
+ */
+function extractContinuationTokenFromNode(node) {
+  if (!node || typeof node !== 'object') return null;
+
+  const executorCommands =
+    node?.continuationEndpoint?.commandExecutorCommand?.commands ||
+    node?.continuationCommand?.innertubeCommand?.commandExecutorCommand?.commands;
+  let executorToken = null;
+  if (Array.isArray(executorCommands)) {
+    for (const cmd of executorCommands) {
+      if (cmd?.continuationCommand?.token) {
+        executorToken = cmd.continuationCommand.token;
+        break;
+      }
+    }
+  }
+
+  const token =
+    node?.continuationCommand?.innertubeCommand?.continuationCommand?.token ||
+    node?.continuationEndpoint?.continuationCommand?.token ||
+    node?.continuationCommand?.token ||
+    node?.button?.buttonRenderer?.command?.continuationCommand?.token ||
+    executorToken ||
+    null;
+
+  if (!token || isCommentContinuationToken(token)) return null;
+  return token;
+}
+
+/**
+ * Parses a classic playlistVideoRenderer into a normalized video object.
+ * @param {object} r
+ * @param {string} playlistId
+ * @param {number} fallbackIndex
+ * @returns {object|null}
+ */
+function parsePlaylistVideoRenderer(r, playlistId, fallbackIndex) {
+  if (!r || !r.videoId) return null;
+
+  const title = readYtText(r.title).trim();
+  if (!title || title === '[Deleted video]' || title === '[Private video]') {
+    return null;
+  }
+  if (r.isPlayable === false) {
+    return null;
+  }
+
+  const parsedIndex = parseInt(readYtText(r.index), 10);
+  const lengthSeconds =
+    parseInt(r.lengthSeconds, 10) ||
+    parseDurationTextToSeconds(readYtText(r.lengthText));
+  const durationText = readYtText(r.lengthText) || formatSeconds(lengthSeconds);
+  const durationMinutes =
+    lengthSeconds > 0 ? Math.max(1, Math.round(lengthSeconds / 60)) : null;
+
+  const thumbnails = r.thumbnail?.thumbnails || [];
+  const bestThumb =
+    thumbnails.length > 0
+      ? thumbnails[thumbnails.length - 1].url.split('?')[0]
+      : `https://i.ytimg.com/vi/${r.videoId}/hqdefault.jpg`;
+
+  return {
+    videoId: r.videoId,
+    title,
+    index: Number.isFinite(parsedIndex) ? parsedIndex : fallbackIndex,
+    lengthSeconds: lengthSeconds || 0,
+    durationText: durationText || 'N/A',
+    durationMinutes,
+    thumbnailUrl: bestThumb,
+    channelTitle: readYtText(r.shortBylineText).trim(),
+    url: `https://www.youtube.com/watch?v=${r.videoId}&list=${playlistId}`
+  };
+}
+
+/**
+ * Parses YouTube's newer lockupViewModel playlist entry into a normalized video object.
+ * @param {object} lvm
+ * @param {string} playlistId
+ * @param {number} fallbackIndex
+ * @returns {object|null}
+ */
+function parseLockupViewModel(lvm, playlistId, fallbackIndex) {
+  if (!lvm || typeof lvm !== 'object') return null;
+  if (lvm.contentType && lvm.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO') {
+    return null;
+  }
+
+  const watchEndpoint =
+    lvm?.rendererContext?.commandContext?.onTap?.innertubeCommand?.watchEndpoint;
+  const videoId = lvm.contentId || watchEndpoint?.videoId;
+  if (!videoId || typeof videoId !== 'string') return null;
+
+  const meta = lvm?.metadata?.lockupMetadataViewModel;
+  const title = readYtText(meta?.title).trim();
+  if (!title || title === '[Deleted video]' || title === '[Private video]') {
+    return null;
+  }
+
+  // Extract duration text from thumbnail bottom overlay badge
+  let durationText = '';
+  const overlays = lvm?.contentImage?.thumbnailViewModel?.overlays || [];
+  for (const overlay of overlays) {
+    const badges = overlay?.thumbnailBottomOverlayViewModel?.badges;
+    if (Array.isArray(badges)) {
+      for (const b of badges) {
+        const text = b?.thumbnailBadgeViewModel?.text;
+        if (text && /^\d+(?::\d{2}){1,2}$/.test(text.trim())) {
+          durationText = text.trim();
+          break;
+        }
+      }
+    }
+    if (durationText) break;
+  }
+
+  const lengthSeconds = parseDurationTextToSeconds(durationText);
+  const formattedDuration = durationText || formatSeconds(lengthSeconds);
+  const durationMinutes =
+    lengthSeconds > 0 ? Math.max(1, Math.round(lengthSeconds / 60)) : null;
+
+  const sources = lvm?.contentImage?.thumbnailViewModel?.image?.sources || [];
+  const bestThumb =
+    sources.length > 0 && sources[sources.length - 1]?.url
+      ? sources[sources.length - 1].url.split('?')[0]
+      : `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+  const rawA11y = meta?.image?.decoratedAvatarViewModel?.a11yLabel || '';
+  const channelTitle = rawA11y.replace(/^Go to channel\s+/i, '').trim();
+
+  const rawWatchIdx = watchEndpoint?.index;
+  const parsedIndex =
+    typeof rawWatchIdx === 'number' && Number.isFinite(rawWatchIdx)
+      ? rawWatchIdx + 1
+      : fallbackIndex;
+
+  return {
+    videoId,
+    title,
+    index: parsedIndex,
+    lengthSeconds: lengthSeconds || 0,
+    durationText: formattedDuration || 'N/A',
+    durationMinutes,
+    thumbnailUrl: bestThumb,
+    channelTitle,
+    url: `https://www.youtube.com/watch?v=${videoId}&list=${playlistId}`
+  };
+}
+
+/**
+ * Extracts playlist metadata, video items, and next continuation token from ytInitialData or browse JSON.
+ * Supports both classic playlistVideoRenderer/continuationItemRenderer and newer lockupViewModel/continuationItemViewModel.
  * @param {object} data
  * @param {string} playlistId
  * @returns {{ playlistTitle: string, videos: Array, continuationToken: string|null }}
@@ -196,59 +367,119 @@ function extractVideosFromYtData(data, playlistId) {
   const playlistTitle =
     data?.metadata?.playlistMetadataRenderer?.title ||
     readYtText(data?.header?.playlistHeaderRenderer?.title) ||
+    data?.header?.pageHeaderRenderer?.pageTitle ||
     data?.microformat?.microformatDataRenderer?.title ||
     'YouTube Playlist';
 
-  const renderers = collectByKey(data, 'playlistVideoRenderer');
   const videos = [];
-
-  for (const r of renderers) {
-    if (!r || !r.videoId) continue;
-
-    const title = readYtText(r.title).trim();
-    if (!title || title === '[Deleted video]' || title === '[Private video]') {
-      continue;
+  const seenInPage = new Set();
+  const pushVideo = (vid) => {
+    if (vid && !seenInPage.has(vid.videoId)) {
+      seenInPage.add(vid.videoId);
+      videos.push(vid);
     }
-    if (r.isPlayable === false) {
-      continue;
+  };
+
+  // Prefer the dedicated playlist item container(s) so unrelated panels/sidebars are ignored
+  const itemSectionContents =
+    data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+      ?.sectionListRenderer?.contents?.[0]?.itemSectionRenderer?.contents;
+
+  const playlistListRenderers = collectByKey(
+    data?.contents || data,
+    'playlistVideoListRenderer'
+  );
+
+  const actionItems = [];
+  if (Array.isArray(data?.onResponseReceivedActions)) {
+    for (const action of data.onResponseReceivedActions) {
+      const appended = action?.appendContinuationItemsAction?.continuationItems;
+      const reloaded = action?.reloadContinuationItemsCommand?.continuationItems;
+      if (Array.isArray(appended)) actionItems.push(...appended);
+      if (Array.isArray(reloaded)) actionItems.push(...reloaded);
     }
-
-    const parsedIndex = parseInt(readYtText(r.index), 10);
-    const lengthSeconds =
-      parseInt(r.lengthSeconds, 10) ||
-      parseDurationTextToSeconds(readYtText(r.lengthText));
-    const durationText = readYtText(r.lengthText) || formatSeconds(lengthSeconds);
-    const durationMinutes =
-      lengthSeconds > 0 ? Math.max(1, Math.round(lengthSeconds / 60)) : null;
-
-    const thumbnails = r.thumbnail?.thumbnails || [];
-    const bestThumb =
-      thumbnails.length > 0
-        ? thumbnails[thumbnails.length - 1].url.split('?')[0]
-        : `https://i.ytimg.com/vi/${r.videoId}/hqdefault.jpg`;
-
-    videos.push({
-      videoId: r.videoId,
-      title,
-      index: Number.isFinite(parsedIndex) ? parsedIndex : videos.length + 1,
-      lengthSeconds: lengthSeconds || 0,
-      durationText: durationText || 'N/A',
-      durationMinutes,
-      thumbnailUrl: bestThumb,
-      channelTitle: readYtText(r.shortBylineText).trim(),
-      url: `https://www.youtube.com/watch?v=${r.videoId}&list=${playlistId}`
-    });
   }
 
-  const continuations = collectByKey(data, 'continuationItemRenderer');
   let continuationToken = null;
-  for (const c of continuations) {
-    const token =
-      c?.continuationEndpoint?.continuationCommand?.token ||
-      c?.button?.buttonRenderer?.command?.continuationCommand?.token;
-    if (token) {
-      continuationToken = token;
-      break;
+
+  const extractFromContainer = (container) => {
+    if (!Array.isArray(container)) return;
+    for (const entry of container) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (entry.playlistVideoRenderer) {
+        pushVideo(
+          parsePlaylistVideoRenderer(entry.playlistVideoRenderer, playlistId, videos.length + 1)
+        );
+      }
+      if (entry.lockupViewModel) {
+        pushVideo(
+          parseLockupViewModel(entry.lockupViewModel, playlistId, videos.length + 1)
+        );
+      }
+      if (!continuationToken && entry.continuationItemViewModel) {
+        continuationToken = extractContinuationTokenFromNode(entry.continuationItemViewModel);
+      }
+      if (!continuationToken && entry.continuationItemRenderer) {
+        continuationToken = extractContinuationTokenFromNode(entry.continuationItemRenderer);
+      }
+    }
+  };
+
+  if (Array.isArray(itemSectionContents)) {
+    extractFromContainer(itemSectionContents);
+  }
+  for (const plr of playlistListRenderers) {
+    if (Array.isArray(plr?.contents)) {
+      extractFromContainer(plr.contents);
+    }
+  }
+  if (actionItems.length > 0) {
+    extractFromContainer(actionItems);
+  }
+
+  // Fallback for simplified/legacy shapes (excluding panels/sidebar so comment continuations are skipped)
+  if (videos.length === 0) {
+    const searchRoot = {
+      contents: data?.contents,
+      onResponseReceivedActions: data?.onResponseReceivedActions
+    };
+    const renderers = collectByKey(searchRoot, 'playlistVideoRenderer');
+    for (const r of renderers) {
+      pushVideo(parsePlaylistVideoRenderer(r, playlistId, videos.length + 1));
+    }
+    const lockups = collectByKey(searchRoot, 'lockupViewModel');
+    for (const lvm of lockups) {
+      pushVideo(parseLockupViewModel(lvm, playlistId, videos.length + 1));
+    }
+  }
+
+  if (!continuationToken) {
+    const searchRoot = {
+      contents: data?.contents,
+      onResponseReceivedActions: data?.onResponseReceivedActions
+    };
+    const contViewModels = collectByKey(searchRoot, 'continuationItemViewModel');
+    for (const c of contViewModels) {
+      const token = extractContinuationTokenFromNode(c);
+      if (token) {
+        continuationToken = token;
+        break;
+      }
+    }
+  }
+
+  if (!continuationToken) {
+    const searchRoot = {
+      contents: data?.contents,
+      onResponseReceivedActions: data?.onResponseReceivedActions
+    };
+    const continuations = collectByKey(searchRoot, 'continuationItemRenderer');
+    for (const c of continuations) {
+      const token = extractContinuationTokenFromNode(c);
+      if (token) {
+        continuationToken = token;
+        break;
+      }
     }
   }
 
@@ -314,10 +545,10 @@ function parseRssFeed(xml, playlistId) {
  * Fetches all videos from a public/unlisted YouTube playlist without an API key.
  * @param {string} playlistUrlOrId
  * @param {object} [options]
- * @param {number} [options.maxVideos=200]
+ * @param {number} [options.maxVideos=1000]
  * @returns {Promise<{ playlistId: string, playlistTitle: string, totalCount: number, videos: Array }>}
  */
-async function fetchYoutubePlaylist(playlistUrlOrId, { maxVideos = 200 } = {}) {
+async function fetchYoutubePlaylist(playlistUrlOrId, { maxVideos = 1000 } = {}) {
   const playlistId = extractPlaylistId(playlistUrlOrId);
   if (!playlistId) {
     const err = new Error(
@@ -387,36 +618,50 @@ async function fetchYoutubePlaylist(playlistUrlOrId, { maxVideos = 200 } = {}) {
 
     // Fetch additional pages if playlist has > 100 videos
     let nextToken = firstPage.continuationToken;
-    const { apiKey, clientVersion } = extractInnertubeConfig(html);
+    const { apiKey, clientVersion, visitorData } = extractInnertubeConfig(html);
+    const maxPages = Math.max(10, Math.ceil(maxVideos / 100) + 2);
     let pageCount = 0;
 
-    while (nextToken && apiKey && collectedVideos.length < maxVideos && pageCount < 3) {
+    while (nextToken && apiKey && collectedVideos.length < maxVideos && pageCount < maxPages) {
       pageCount++;
+      const currentToken = nextToken;
       try {
+        const clientContext = {
+          clientName: 'WEB',
+          clientVersion
+        };
+        if (visitorData) {
+          clientContext.visitorData = visitorData;
+        }
+
         const browseRes = await axios.post(
           `https://www.youtube.com/youtubei/v1/browse?key=${apiKey}`,
           {
             context: {
-              client: {
-                clientName: 'WEB',
-                clientVersion
-              }
+              client: clientContext
             },
-            continuation: nextToken
+            continuation: currentToken
           },
           {
             headers: {
               'Content-Type': 'application/json',
               'User-Agent': DEFAULT_HEADERS['User-Agent'],
-              'Accept-Language': DEFAULT_HEADERS['Accept-Language']
+              'Accept-Language': DEFAULT_HEADERS['Accept-Language'],
+              Origin: 'https://www.youtube.com',
+              Referer: playlistPageUrl
             },
-            timeout: 12000
+            timeout: 15000
           }
         );
 
+        const prevCount = collectedVideos.length;
         const nextPage = extractVideosFromYtData(browseRes.data, playlistId);
         appendUnique(nextPage.videos);
         nextToken = nextPage.continuationToken;
+
+        if (!nextToken || nextToken === currentToken || collectedVideos.length === prevCount) {
+          break;
+        }
       } catch (contErr) {
         console.warn('Playlist continuation fetch stopped early:', contErr.message);
         break;
