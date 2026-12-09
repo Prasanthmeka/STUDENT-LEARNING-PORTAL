@@ -336,6 +336,40 @@ router.put('/:id', authenticateToken, authorizeRole(['admin']), async (req, res)
   }
 });
 
+// Bulk Delete Videos (Admin Only)
+router.post('/bulk-delete', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+  try {
+    const { ids } = req.body;
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ error: 'At least one video ID is required.' });
+    }
+
+    const uniqueIds = [...new Set(ids.filter(Boolean))];
+    if (uniqueIds.length === 0) {
+      return res.status(400).json({ error: 'No valid video IDs provided.' });
+    }
+
+    const { data, error } = await supabase
+      .from('videos')
+      .delete()
+      .in('id', uniqueIds)
+      .eq('uploaded_by', req.user.id)
+      .select('id');
+
+    if (error) {
+      return res.status(400).json({ error: error.message });
+    }
+
+    res.json({
+      message: `${(data || []).length} video(s) deleted successfully`,
+      deletedCount: (data || []).length,
+      deletedIds: (data || []).map((row) => row.id)
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Delete Video (Admin Only)
 router.delete('/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
   try {

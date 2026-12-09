@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import AdminLayout from '../layouts/AdminLayout';
-import { analyticsAPI, userAPI, getApiUrl } from '../services/api';
+import { analyticsAPI, userAPI, videoAPI, getApiUrl } from '../services/api';
 import { 
   GraduationCap, 
   Crown, 
@@ -274,6 +274,8 @@ const AdminSubjectPage = () => {
   const [videoTypeFilter, setVideoTypeFilter] = useState('All');
   const [videoVisFilter, setVideoVisFilter] = useState('All');
   const [videoPage, setVideoPage] = useState(1);
+  const [selectedVideoIds, setSelectedVideoIds] = useState([]);
+  const [deletingBulkVideos, setDeletingBulkVideos] = useState(false);
 
   // Material Table local filter states
   const [materialSearch, setMaterialSearch] = useState('');
@@ -497,9 +499,52 @@ const AdminSubjectPage = () => {
           };
         });
         setVideos(mappedVideos);
+        const validIds = new Set(mappedVideos.map((v) => v.id));
+        setSelectedVideoIds((prev) => prev.filter((id) => validIds.has(id)));
       }
     } catch (err) {
       console.error('Error fetching backend videos:', err);
+    }
+  };
+
+  const toggleVideoSelection = (videoId) => {
+    setSelectedVideoIds((prev) =>
+      prev.includes(videoId) ? prev.filter((id) => id !== videoId) : [...prev, videoId]
+    );
+  };
+
+  const areAllTargetVideosSelected = (targetList) =>
+    targetList.length > 0 && targetList.every((v) => selectedVideoIds.includes(v.id));
+
+  const toggleSelectAllTargetVideos = (targetList) => {
+    if (targetList.length === 0) return;
+    const targetIds = targetList.map((v) => v.id);
+    const allSelected = targetIds.every((id) => selectedVideoIds.includes(id));
+    if (allSelected) {
+      const targetSet = new Set(targetIds);
+      setSelectedVideoIds((prev) => prev.filter((id) => !targetSet.has(id)));
+    } else {
+      setSelectedVideoIds((prev) => [...new Set([...prev, ...targetIds])]);
+    }
+  };
+
+  const handleBulkDeleteVideos = async () => {
+    if (selectedVideoIds.length === 0 || deletingBulkVideos) return;
+    const count = selectedVideoIds.length;
+    if (!window.confirm(`Are you sure you want to delete ${count} selected video(s)? This action cannot be undone.`)) {
+      return;
+    }
+    setDeletingBulkVideos(true);
+    try {
+      const res = await videoAPI.bulkDeleteVideos(selectedVideoIds);
+      setSelectedVideoIds([]);
+      setVideoPage(1);
+      alert(res.data?.message || `${count} video(s) deleted successfully`);
+      await loadRealVideos();
+    } catch (error) {
+      alert('Error deleting selected videos: ' + (error.response?.data?.error || error.message));
+    } finally {
+      setDeletingBulkVideos(false);
     }
   };
 
@@ -517,6 +562,7 @@ const AdminSubjectPage = () => {
       if (!response.ok) {
         throw new Error('Failed to delete video');
       }
+      setSelectedVideoIds((prev) => prev.filter((id) => id !== videoId));
       alert('Video deleted successfully');
       loadRealVideos();
     } catch (error) {
@@ -1664,9 +1710,42 @@ const AdminSubjectPage = () => {
               className="space-y-6"
             >
               <div className="space-y-3">
-                <div className="flex items-center justify-between pl-1">
-                  <span className="block text-[10px] font-black text-indigo-500 uppercase tracking-widest">Active Video Lectures Grid</span>
-                  <span className="block text-[10px] font-bold text-slate-400">{videos.length} Lectures Available</span>
+                <div className="flex flex-wrap items-center justify-between gap-3 pl-1">
+                  <div className="flex items-center gap-3">
+                    <span className="block text-[10px] font-black text-indigo-500 uppercase tracking-widest">Active Video Lectures Grid</span>
+                    <span className="block text-[10px] font-bold text-slate-400">{videos.length} Lectures Available</span>
+                  </div>
+                  {videos.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleSelectAllTargetVideos(videos)}
+                        className="py-1.5 px-3 rounded-lg text-[10px] font-black bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition-all border border-slate-200 dark:border-slate-800"
+                      >
+                        {areAllTargetVideosSelected(videos) ? 'Deselect All' : `Select All (${videos.length})`}
+                      </button>
+                      {selectedVideoIds.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedVideoIds([])}
+                            className="py-1.5 px-3 rounded-lg text-[10px] font-black bg-white dark:bg-slate-950 text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 transition-all border border-slate-200 dark:border-slate-800"
+                          >
+                            Clear
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingBulkVideos}
+                            onClick={handleBulkDeleteVideos}
+                            className="flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-[10px] font-black bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white transition-all shadow-sm"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {deletingBulkVideos ? 'Deleting...' : `Delete Selected (${selectedVideoIds.length})`}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                   {videos.map((vid) => {
@@ -1676,12 +1755,33 @@ const AdminSubjectPage = () => {
                       : ytId
                       ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`
                       : "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=640";
+                    const isSelected = selectedVideoIds.includes(vid.id);
                     return (
-                      <div key={vid.id} className="bg-white dark:bg-[#0f172a]/95 rounded-2xl border border-slate-200 dark:border-indigo-950/20 shadow-saas overflow-hidden flex flex-col justify-between group hover:shadow-lg transition-all duration-300">
+                      <div
+                        key={vid.id}
+                        className={`bg-white dark:bg-[#0f172a]/95 rounded-2xl border shadow-saas overflow-hidden flex flex-col justify-between group hover:shadow-lg transition-all duration-300 ${
+                          isSelected
+                            ? 'border-indigo-500 ring-2 ring-indigo-500/30'
+                            : 'border-slate-200 dark:border-indigo-950/20'
+                        }`}
+                      >
                         <div 
                           onClick={() => handlePlayVideo(vid)}
                           className="relative aspect-video bg-slate-900 flex items-center justify-center overflow-hidden cursor-pointer"
                         >
+                          <label
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute top-3 left-3 z-30 flex items-center gap-1.5 bg-slate-950/80 hover:bg-slate-950 text-white px-2 py-1 rounded-lg border border-white/15 cursor-pointer shadow-sm"
+                            title="Select video"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleVideoSelection(vid.id)}
+                              className="w-3.5 h-3.5 rounded accent-indigo-600 cursor-pointer"
+                            />
+                            <span className="text-[9px] font-black uppercase tracking-wider">Select</span>
+                          </label>
                           <img 
                             src={coverUrl} 
                             alt={vid.title} 
@@ -1733,7 +1833,27 @@ const AdminSubjectPage = () => {
                         Lectures Inventory Database
                       </h3>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {filteredVideos.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => toggleSelectAllTargetVideos(filteredVideos)}
+                          className="py-1.5 px-3 rounded-lg text-[10px] font-black bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-200 transition-all border border-slate-200 dark:border-slate-800 shrink-0"
+                        >
+                          {areAllTargetVideosSelected(filteredVideos) ? 'Deselect All' : `Select All (${filteredVideos.length})`}
+                        </button>
+                      )}
+                      {selectedVideoIds.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={deletingBulkVideos}
+                          onClick={handleBulkDeleteVideos}
+                          className="flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-[10px] font-black bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white transition-all shadow-sm shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          {deletingBulkVideos ? 'Deleting...' : `Delete Selected (${selectedVideoIds.length})`}
+                        </button>
+                      )}
                       <button 
                         onClick={downloadVideosExcel}
                         className="flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-[10px] font-black bg-indigo-55/40 dark:bg-indigo-950/30 text-indigo-650 dark:text-indigo-400 hover:bg-indigo-100/50 transition-all border border-indigo-100 dark:border-indigo-900/30 shrink-0"
@@ -1800,6 +1920,16 @@ const AdminSubjectPage = () => {
                   <table className="w-full border-collapse text-left text-xs font-medium font-sans">
                     <thead className="sticky top-0 z-10 bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur-md">
                       <tr className="border-b border-slate-100 dark:border-indigo-950/20 text-slate-500 uppercase tracking-widest select-none">
+                        <th className="py-4 pl-6 pr-2 w-10">
+                          <input
+                            type="checkbox"
+                            aria-label="Select all videos on page"
+                            checked={areAllTargetVideosSelected(paginatedVideos)}
+                            onChange={() => toggleSelectAllTargetVideos(paginatedVideos)}
+                            disabled={paginatedVideos.length === 0}
+                            className="w-3.5 h-3.5 rounded accent-indigo-600 cursor-pointer"
+                          />
+                        </th>
                         <th className="py-4 px-6 font-extrabold">Lecture Title & Unit</th>
                         <th className="py-4 px-6 font-extrabold">Type</th>
                         <th className="py-4 px-6 font-extrabold">Duration</th>
@@ -1810,8 +1940,26 @@ const AdminSubjectPage = () => {
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-900 text-slate-655 dark:text-slate-355 bg-white dark:bg-[#0f172a]/95">
                       {paginatedVideos.length > 0 ? (
-                        paginatedVideos.map(vid => (
-                          <tr key={vid.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/35 transition-all duration-150">
+                        paginatedVideos.map(vid => {
+                          const isSelected = selectedVideoIds.includes(vid.id);
+                          return (
+                          <tr
+                            key={vid.id}
+                            className={`transition-all duration-150 ${
+                              isSelected
+                                ? 'bg-indigo-50/50 dark:bg-indigo-950/25'
+                                : 'hover:bg-slate-50/50 dark:hover:bg-slate-900/35'
+                            }`}
+                          >
+                            <td className="py-3.5 pl-6 pr-2">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${vid.title}`}
+                                checked={isSelected}
+                                onChange={() => toggleVideoSelection(vid.id)}
+                                className="w-3.5 h-3.5 rounded accent-indigo-600 cursor-pointer"
+                              />
+                            </td>
                             <td className="py-3.5 px-6 font-bold text-slate-850 dark:text-slate-200">
                               <div className="flex items-center gap-3">
                                 <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-slate-900 border border-blue-100 dark:border-indigo-950/40 flex items-center justify-center font-bold text-xs text-blue-650 dark:text-blue-400 shadow-sm shrink-0">
@@ -1862,10 +2010,11 @@ const AdminSubjectPage = () => {
                               </div>
                             </td>
                           </tr>
-                        ))
+                          );
+                        })
                       ) : (
                         <tr>
-                          <td colSpan="6" className="py-12 text-center text-slate-400 dark:text-slate-500 font-semibold bg-slate-50/10">
+                          <td colSpan="7" className="py-12 text-center text-slate-400 dark:text-slate-500 font-semibold bg-slate-50/10">
                             <span>No lectures found matching current filters.</span>
                           </td>
                         </tr>

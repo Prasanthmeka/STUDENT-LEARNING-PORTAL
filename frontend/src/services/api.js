@@ -72,7 +72,8 @@ export const videoAPI = {
   getAdminVideos: () => API.get('/videos/admin'),
   getVideo: (id) => API.get(`/videos/${id}`),
   updateVideo: (id, data) => API.put(`/videos/${id}`, data),
-  deleteVideo: (id) => API.delete(`/videos/${id}`)
+  deleteVideo: (id) => API.delete(`/videos/${id}`),
+  bulkDeleteVideos: (ids) => API.post('/videos/bulk-delete', { ids })
 };
 
 // Material APIs

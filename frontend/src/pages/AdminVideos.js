@@ -19,6 +19,7 @@ const AdminVideos = () => {
   });
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
+  const [selectedVideoIds, setSelectedVideoIds] = useState([]);
 
   useEffect(() => {
     fetchVideos();
@@ -43,6 +44,8 @@ const AdminVideos = () => {
       const data = await response.json();
       if (response.ok) {
         setVideos(data);
+        const validIds = new Set((data || []).map((v) => v.id));
+        setSelectedVideoIds((prev) => prev.filter((id) => validIds.has(id)));
       }
     } catch (error) {
       console.error('Failed to fetch videos:', error);
@@ -121,6 +124,7 @@ const AdminVideos = () => {
       });
 
       if (response.ok) {
+        setSelectedVideoIds((prev) => prev.filter((id) => id !== videoId));
         setMessage('Video deleted successfully!');
         fetchVideos();
       } else {
@@ -128,6 +132,42 @@ const AdminVideos = () => {
       }
     } catch (error) {
       setMessage('Error: ' + error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const toggleSelectVideo = (videoId) => {
+    setSelectedVideoIds((prev) =>
+      prev.includes(videoId) ? prev.filter((id) => id !== videoId) : [...prev, videoId]
+    );
+  };
+
+  const allVideosSelected = videos.length > 0 && videos.every((v) => selectedVideoIds.includes(v.id));
+
+  const toggleSelectAllVideos = () => {
+    if (allVideosSelected) {
+      setSelectedVideoIds([]);
+    } else {
+      setSelectedVideoIds(videos.map((v) => v.id));
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedVideoIds.length === 0) return;
+    const count = selectedVideoIds.length;
+    if (!window.confirm(`Are you sure you want to delete ${count} selected video(s)? This action cannot be undone.`)) {
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const response = await videoAPI.bulkDeleteVideos(selectedVideoIds);
+      setSelectedVideoIds([]);
+      setMessage(response.data?.message || `${count} video(s) deleted successfully!`);
+      fetchVideos();
+    } catch (error) {
+      setMessage('Failed to delete selected videos: ' + (error.response?.data?.error || error.message));
     } finally {
       setLoading(false);
     }
@@ -275,14 +315,62 @@ const AdminVideos = () => {
         )}
 
         <section className="videos-section">
-          <h2>Your Videos ({videos.length})</h2>
+          <div className="videos-section-header">
+            <h2>Your Videos ({videos.length})</h2>
+            {videos.length > 0 && (
+              <div className="bulk-actions-bar">
+                <button
+                  type="button"
+                  onClick={toggleSelectAllVideos}
+                  disabled={loading}
+                  className="btn-bulk-select"
+                >
+                  {allVideosSelected ? 'Deselect All' : `Select All (${videos.length})`}
+                </button>
+                {selectedVideoIds.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedVideoIds([])}
+                      disabled={loading}
+                      className="btn-bulk-clear"
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBulkDelete}
+                      disabled={loading}
+                      className="btn-bulk-delete"
+                    >
+                      {loading ? 'Deleting...' : `Delete Selected (${selectedVideoIds.length})`}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
           {videos.length === 0 ? (
             <p className="no-videos">No videos uploaded yet</p>
           ) : (
             <div className="videos-list">
-              {videos.map((video) => (
-                <div key={video.id} className="video-item">
+              {videos.map((video) => {
+                const isSelected = selectedVideoIds.includes(video.id);
+                return (
+                <div key={video.id} className={`video-item ${isSelected ? 'selected' : ''}`}>
                   <div className="video-info">
+                    <div className="video-item-header">
+                      <label className="video-select-label">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectVideo(video.id)}
+                          disabled={loading}
+                          className="video-select-checkbox"
+                        />
+                        <span>Select</span>
+                      </label>
+                    </div>
                     <h3>{video.title}</h3>
                     <p>{video.description}</p>
                     <div className="video-meta">
@@ -318,7 +406,8 @@ const AdminVideos = () => {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
