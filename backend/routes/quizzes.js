@@ -7,6 +7,8 @@ const { extractTextFromDocument, parseQuestionsFromText, hasIncompleteVisualQues
 
 const router = express.Router();
 
+const path = require('path');
+
 // Setup multer for file uploads (PDF, TXT, DOCX, and Question Sheet Images)
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -21,7 +23,9 @@ const upload = multer({
       'image/jpg',
       'image/webp'
     ];
-    if (allowedMimes.includes(file.mimetype)) {
+    const allowedExts = ['.pdf', '.txt', '.docx', '.png', '.jpg', '.jpeg', '.webp'];
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (allowedMimes.includes(file.mimetype) || allowedExts.includes(ext)) {
       cb(null, true);
     } else {
       cb(new Error('Invalid file type. Allowed: PDF, TXT, DOCX, PNG, JPG, WEBP'));
@@ -964,7 +968,6 @@ router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), u
 
     // Save non-image document temporarily for text/DOCX extraction
     const fs = require('fs');
-    const path = require('path');
     const tempDir = path.join(__dirname, '../temp');
 
     if (!fs.existsSync(tempDir)) {
@@ -976,7 +979,8 @@ router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), u
 
     try {
       const text = await extractTextFromDocument(tempFilePath, req.file.mimetype);
-      const isPdf = req.file.mimetype === 'application/pdf';
+      const ext = path.extname(req.file.originalname || '').toLowerCase();
+      const isPdf = req.file.mimetype === 'application/pdf' || ext === '.pdf';
       const { generateQuizFromText, hasOpenAIKey } = require('../utils/openai');
 
       const sampleRandom = (arr, n) => {
@@ -989,6 +993,7 @@ router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), u
       };
 
       let questions = [];
+      let rawParsedCount = 0;
       let warningMsg = '';
 
       if (useAi) {
@@ -1026,6 +1031,7 @@ router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), u
         }
       } else {
         questions = parseQuestionsFromText(text);
+        rawParsedCount = questions.length;
       }
 
       if (req.body.question_numbers && !useAi) {
@@ -1046,6 +1052,21 @@ router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), u
             questions: [],
             warning: warningMsg || undefined,
             message: 'PDF appears to contain diagram-based or non-standard text questions. Switching to visual page extraction...'
+          });
+        }
+        if (useAi && warningMsg) {
+          return res.status(400).json({
+            error: `AI quiz generation failed (${warningMsg}) and no formatted questions were found in the document.`
+          });
+        }
+        if (!useAi && rawParsedCount > 0 && req.body.question_numbers) {
+          return res.status(400).json({
+            error: `Found ${rawParsedCount} question(s), but none matched the requested question numbers (${req.body.question_numbers}).`
+          });
+        }
+        if (!text || !text.trim()) {
+          return res.status(400).json({
+            error: 'No readable text found in the uploaded document. If it only contains scanned images, upload it as a PDF or PNG/JPG image.'
           });
         }
         return res.status(400).json({
