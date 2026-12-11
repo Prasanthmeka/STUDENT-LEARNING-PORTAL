@@ -924,16 +924,16 @@ router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), u
     // Handle uploaded image sheets (PNG/JPG/WEBP) directly via Vision OCR + manual crop fallback
     if (isImageFile) {
       const dataUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
-      const { extractQuestionsFromImages, hasOpenAIKey } = require('../utils/openai');
+      const { extractQuestionsFromImages, hasGroqKey } = require('../utils/groq');
 
-      if (!hasOpenAIKey()) {
+      if (!hasGroqKey()) {
         return res.json({
           success: true,
           questions_count: 0,
           questions: [],
           manual_crop_only: true,
           source_pages: [dataUrl],
-          message: 'OpenAI Vision key not configured. Use the interactive page cropper to attach question and option diagrams.'
+          message: 'Groq Vision key not configured. Use the interactive page cropper to attach question and option diagrams.'
         });
       }
 
@@ -981,7 +981,7 @@ router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), u
       const text = await extractTextFromDocument(tempFilePath, req.file.mimetype);
       const ext = path.extname(req.file.originalname || '').toLowerCase();
       const isPdf = req.file.mimetype === 'application/pdf' || ext === '.pdf';
-      const { generateQuizFromText, hasOpenAIKey } = require('../utils/openai');
+      const { generateQuizFromText, hasGroqKey } = require('../utils/groq');
 
       const sampleRandom = (arr, n) => {
         const copy = [...arr];
@@ -1000,7 +1000,7 @@ router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), u
         const count = parseInt(req.body.question_numbers, 10) || 5;
         const parsedFromBank = parseQuestionsFromText(text);
 
-        if (hasOpenAIKey()) {
+        if (hasGroqKey()) {
           try {
             questions = await generateQuizFromText(text, count, subject);
           } catch (aiErr) {
@@ -1020,13 +1020,13 @@ router.post('/extract-questions', authenticateToken, authorizeRole(['admin']), u
             requires_visual_extraction: true,
             questions_count: 0,
             questions: [],
-            warning: 'OPENAI_API_KEY is not configured. Switching to visual page cropper.',
-            message: 'PDF appears to contain visual/diagram questions and no OpenAI API key is configured. Switching to interactive page cropper...'
+            warning: 'GROQ_API_KEY is not configured. Switching to visual page cropper.',
+            message: 'PDF appears to contain visual/diagram questions and no Groq API key is configured. Switching to interactive page cropper...'
           });
         } else {
           fs.unlinkSync(tempFilePath);
           return res.status(400).json({
-            error: 'OpenAI API key is not configured for AI generation from raw notes. Uncheck "Generate Random Questions", upload a formatted question bank (1., A)/B) or (a)/(b), Answer:/Sol.), or configure OPENAI_API_KEY in backend/.env.'
+            error: 'Groq API key is not configured for AI generation from raw notes. Uncheck "Generate Random Questions", upload a formatted question bank (1., A)/B) or (a)/(b), Answer:/Sol.), or configure GROQ_API_KEY in backend/.env.'
           });
         }
       } else {
@@ -1103,14 +1103,14 @@ router.post('/extract-visual', authenticateToken, authorizeRole(['admin']), asyn
       return res.status(400).json({ error: 'No rendered page images provided.' });
     }
 
-    const { extractQuestionsFromImages, hasOpenAIKey } = require('../utils/openai');
-    if (!hasOpenAIKey()) {
+    const { extractQuestionsFromImages, hasGroqKey } = require('../utils/groq');
+    if (!hasGroqKey()) {
       return res.json({
         success: true,
         questions_count: 0,
         questions: [],
         manual_crop_only: true,
-        message: 'OpenAI Vision key not configured. Use the interactive page cropper to attach diagrams.'
+        message: 'Groq Vision key not configured. Use the interactive page cropper to attach diagrams.'
       });
     }
 

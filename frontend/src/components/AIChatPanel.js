@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { aiAPI } from '../services/api';
+import AIMessageFormatter from './AIMessageFormatter';
 import '../styles/AIMascot.css';
 
-const ALLOWED_SUBJECTS = [
-  'Maths', 'Science', 'Physics', 'Chemistry', 'Biology',
-  'Social Studies', 'English', 'Telugu', 'Hindi', 'Computer Basics'
+const SUBJECT_OPTIONS = [
+  'General / Anything', 'Maths', 'Science', 'Physics', 'Chemistry', 'Biology',
+  'Social Studies', 'English', 'Telugu', 'Hindi', 'Computer Basics', 'Coding & Tech', 'General Knowledge'
 ];
 
 export default function AIChatPanel({ isOpen, onClose, initialData }) {
@@ -12,30 +13,31 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [selectedLanguage, setSelectedLanguage] = useState('English');
-  const [selectedSubject, setSelectedSubject] = useState('Science');
+  const [selectedSubject, setSelectedSubject] = useState('General / Anything');
   
   const messagesEndRef = useRef(null);
 
   // Set up initial greeting
   useEffect(() => {
-    if (messages.length === 0) {
-      setMessages([
+    setMessages(prev => {
+      if (prev.length > 0) return prev;
+      return [
         {
           id: 'welcome',
           sender: 'assistant',
-          text: `Hi there! I'm your LearnoQube AI Tutor! 🚀\n\nI can help you learn, solve doubts, summarize your notes, and translate explanations in English, Telugu, or Hindi!\n\nWhich subject are we studying today?`,
+          text: `Hi there! I'm your LearnoQube AI Assistant! 🚀\n\nAsk me anything — school subjects, maths problems, coding, general knowledge, study tips, or translations in English, Telugu, or Hindi!\n\nWhat would you like to ask today?`,
           actions: true
         }
-      ]);
-    }
-  }, [messages]);
+      ];
+    });
+  }, []);
 
   // Handle incoming global events to open chat with specific actions (e.g. summarize notes)
   useEffect(() => {
     const handleGlobalOpen = async (e) => {
       const { action, text, subject, materialId, attemptId } = e.detail || {};
       
-      if (subject && ALLOWED_SUBJECTS.includes(subject)) {
+      if (subject && SUBJECT_OPTIONS.includes(subject)) {
         setSelectedSubject(subject);
       }
 
@@ -177,9 +179,12 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
       }));
 
     try {
-      // Send chat message with subject context
+      const formattedMessage = selectedSubject === 'General / Anything'
+        ? query
+        : `[Subject: ${selectedSubject}] ${query}`;
+
       const res = await aiAPI.chat(
-        `[Subject: ${selectedSubject}] ${query}`,
+        formattedMessage,
         history,
         selectedLanguage
       );
@@ -189,7 +194,8 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
         {
           id: Date.now() + '-ai',
           sender: 'assistant',
-          text: res.data.message
+          text: res.data.message,
+          isBlocked: Boolean(res.data.offTopic)
         }
       ]);
     } catch (error) {
@@ -218,10 +224,12 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
     } else if (action === 'science') {
       setSelectedSubject('Science');
       promptText = 'Explain photosynthesis in simple terms';
-    } else if (action === 'summarize') {
-      promptText = 'How do I write a good summary of science notes?';
-    } else if (action === 'quiz') {
-      promptText = 'Ask me a fun Class 8 Science question!';
+    } else if (action === 'coding') {
+      setSelectedSubject('Coding & Tech');
+      promptText = 'How does an API work? Explain with a real-life example.';
+    } else if (action === 'gk') {
+      setSelectedSubject('General / Anything');
+      promptText = 'How can I build a strong daily study habit?';
     }
     
     handleSend(promptText);
@@ -239,8 +247,8 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
           <div className="ai-chat-header-info">
             <img src="/assets/mascot.png" alt="Mascot" className="ai-chat-header-mascot" />
             <div>
-              <h3 className="ai-chat-header-title">LearnoQube AI Tutor</h3>
-              <span className="ai-chat-header-subtitle">Online & Safe</span>
+              <h3 className="ai-chat-header-title">LearnoQube AI Assistant</h3>
+              <span className="ai-chat-header-subtitle">Ask Anything • Online</span>
             </div>
           </div>
           <button className="ai-chat-close-btn" onClick={onClose} aria-label="Close Chat">
@@ -263,13 +271,13 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
             </select>
           </div>
           <div className="ai-control-group">
-            <label>Subject</label>
+            <label>Topic</label>
             <select 
               value={selectedSubject} 
               onChange={(e) => setSelectedSubject(e.target.value)}
               className="ai-chat-select"
             >
-              {ALLOWED_SUBJECTS.map(subj => (
+              {SUBJECT_OPTIONS.map(subj => (
                 <option key={subj} value={subj}>{subj}</option>
               ))}
             </select>
@@ -287,7 +295,11 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
                 {msg.sender === 'student' ? 'S' : <img src="/assets/mascot.png" alt="AI" />}
               </div>
               <div className="ai-chat-bubble-content">
-                <div style={{ whiteSpace: 'pre-line' }}>{msg.text}</div>
+                {msg.sender === 'assistant' ? (
+                  <AIMessageFormatter text={msg.text} />
+                ) : (
+                  <div style={{ whiteSpace: 'pre-line' }}>{msg.text}</div>
+                )}
                 
                 {/* Show Quick Action Buttons on Greeting */}
                 {msg.actions && (
@@ -296,13 +308,13 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
                       🌱 Explain Photosynthesis
                     </button>
                     <button onClick={() => handleQuickAction('math')} className="ai-action-pill">
-                      📐 Help with Maths
+                      📐 Solve a Maths Equation
                     </button>
-                    <button onClick={() => handleQuickAction('summarize')} className="ai-action-pill">
-                      📝 Summarizing Tips
+                    <button onClick={() => handleQuickAction('coding')} className="ai-action-pill">
+                      💻 How do APIs work?
                     </button>
-                    <button onClick={() => handleQuickAction('quiz')} className="ai-action-pill">
-                      🧠 Fun Science Question
+                    <button onClick={() => handleQuickAction('gk')} className="ai-action-pill">
+                      🎯 Daily Study Tips
                     </button>
                   </div>
                 )}
@@ -340,7 +352,7 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={`Ask anything about ${selectedSubject}...`}
+              placeholder={selectedSubject === 'General / Anything' ? 'Ask me any question...' : `Ask anything about ${selectedSubject}...`}
               className="ai-chat-input"
               disabled={loading}
             />

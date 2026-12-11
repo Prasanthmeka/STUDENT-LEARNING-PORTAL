@@ -4,14 +4,13 @@ import AIChatPanel from './AIChatPanel';
 import '../styles/AIMascot.css';
 
 const MASCOT_TIPS = [
-  "Need help with your Maths homework? 📐",
-  "I can summarize any study materials! 📝",
-  "Explain photosynthesis in Hindi! 🌿",
-  "Let's practice Telugu grammar together! 🇮🇳",
-  "Got science doubts? Ask me! 🧬",
-  "Ask me to explain any incorrect quiz answers! 🧠",
-  "Check out your study recommendations! 🏆",
-  "Let's generate a fun practice quiz! ⚡"
+  "Ask me any question — Maths, Science, Coding, or GK! 🚀",
+  "Need help with homework or concepts? Ask me! 📐",
+  "Explain photosynthesis in Hindi or Telugu! 🌿",
+  "Stuck on a coding bug or logic puzzle? Let's solve it! 💻",
+  "Got science or exam doubts? I'm here 24/7! 🧬",
+  "Ask me to explain any concept step-by-step! 🧠",
+  "Want study tips or career advice? Chat with me! 🏆"
 ];
 
 export default function AIMascot() {
