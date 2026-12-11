@@ -15,7 +15,7 @@ const {
   generateQuizFromText,
   explainQuizAnswers,
   generateRecommendations
-} = require('../utils/openai');
+} = require('../utils/groq');
 
 const router = express.Router();
 

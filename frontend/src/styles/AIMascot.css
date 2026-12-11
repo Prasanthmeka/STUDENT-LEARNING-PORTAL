@@ -241,7 +241,7 @@
 /* Chat Bubbles */
 .ai-chat-bubble-wrapper {
   display: flex;
-  gap: 12px;
+  gap: 10px;
   max-width: 85%;
 }
 
@@ -252,11 +252,13 @@
 
 .ai-chat-bubble-wrapper.assistant {
   align-self: flex-start;
+  max-width: 92%;
 }
 
 .ai-chat-bubble-avatar {
   width: 32px;
   height: 32px;
+  flex-shrink: 0;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -286,8 +288,10 @@
   padding: 12px 16px;
   border-radius: 16px;
   font-size: 13.5px;
-  line-height: 1.5;
+  line-height: 1.55;
   box-shadow: 0 4px 15px rgba(0, 0, 0, 0.15);
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .ai-chat-bubble-wrapper.student .ai-chat-bubble-content {
@@ -620,4 +624,175 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* Structured Markdown & Math Formatting inside AI Chat Bubbles */
+.ai-md-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: #f3f4f6;
+}
+
+.ai-md-paragraph {
+  margin: 0;
+  line-height: 1.6;
+}
+
+.ai-md-heading {
+  margin: 6px 0 2px 0;
+  font-family: 'Outfit', 'Inter', sans-serif;
+  font-weight: 700;
+  color: #e9d5ff;
+  line-height: 1.35;
+}
+
+.ai-md-heading.level-1,
+.ai-md-heading.level-2 {
+  font-size: 15px;
+  color: #f3e8ff;
+}
+
+.ai-md-heading.level-3 {
+  font-size: 14px;
+  color: #d8b4fe;
+}
+
+.ai-md-heading.level-4 {
+  font-size: 13.5px;
+  color: #c4b5fd;
+}
+
+.ai-md-hr {
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  margin: 4px 0;
+}
+
+.ai-md-list {
+  margin: 2px 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-md-list li {
+  line-height: 1.55;
+}
+
+.ai-md-blockquote {
+  margin: 4px 0;
+  padding: 8px 12px;
+  border-left: 3px solid #a855f7;
+  background: rgba(168, 85, 247, 0.1);
+  border-radius: 0 8px 8px 0;
+  color: #e9d5ff;
+}
+
+.ai-md-math-block {
+  margin: 4px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(168, 85, 247, 0.22);
+  font-family: 'Cambria Math', 'Georgia', serif;
+  font-size: 14px;
+  text-align: center;
+  color: #f8fafc;
+  overflow-x: auto;
+}
+
+.ai-md-math-block.boxed {
+  background: linear-gradient(135deg, rgba(147, 51, 234, 0.22), rgba(59, 130, 246, 0.18));
+  border: 1px solid rgba(192, 132, 252, 0.5);
+  font-family: 'Inter', sans-serif;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.ai-md-inline-math {
+  font-family: 'Cambria Math', 'Georgia', serif;
+  color: #e9d5ff;
+  padding: 0 2px;
+}
+
+.ai-md-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 4px 0;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.ai-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.ai-md-table th,
+.ai-md-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+
+.ai-md-table th {
+  background: rgba(147, 51, 234, 0.2);
+  color: #e9d5ff;
+  font-weight: 600;
+}
+
+.ai-md-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.ai-md-table tbody tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.ai-md-code-block {
+  margin: 4px 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(10, 10, 24, 0.85);
+}
+
+.ai-md-code-lang {
+  padding: 4px 10px;
+  font-size: 11px;
+  text-transform: uppercase;
+  color: #c4b5fd;
+  background: rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ai-md-code-block pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #e2e8f0;
+}
+
+.ai-md-inline-code {
+  background: rgba(255, 255, 255, 0.12);
+  color: #f5d0fe;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 12.5px;
+}
+
+.ai-md-link {
+  color: #93c5fd;
+  text-decoration: underline;
+}
+
+.ai-md-link:hover {
+  color: #bfdbfe;
 }

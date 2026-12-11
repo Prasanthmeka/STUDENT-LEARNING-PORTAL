@@ -1,67 +1,132 @@
-const { OpenAI } = require('openai');
+const axios = require('axios');
 
-const apiKey = process.env.OPENAI_API_KEY;
+const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const DEFAULT_CHAT_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
+const FALLBACK_CHAT_MODELS = [
+  DEFAULT_CHAT_MODEL,
+  'openai/gpt-oss-20b',
+  'qwen/qwen3.8-27b'
+].filter((model, index, arr) => model && arr.indexOf(model) === index);
+const DEFAULT_VISION_MODEL = process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
 
-if (!apiKey) {
-  console.warn('WARNING: OPENAI_API_KEY is not defined in the backend environment variables!');
+function getGroqApiKey() {
+  return (process.env.GROQ_API_KEY || '').trim();
 }
 
-const openai = new OpenAI({
-  apiKey: apiKey || 'dummy-key'
-});
+function hasGroqKey() {
+  const trimmed = getGroqApiKey();
+  return Boolean(
+    trimmed &&
+    trimmed !== 'dummy-key' &&
+    trimmed !== 'your_groq_api_key_here' &&
+    !trimmed.startsWith('your_')
+  );
+}
 
-const SYSTEM_PROMPT = `You are LearnoQube AI, a safe, friendly, and encouraging educational assistant designed ONLY for Class 6–10 students.
+if (!hasGroqKey()) {
+  console.warn('WARNING: GROQ_API_KEY is not defined in the backend environment variables!');
+}
 
-Allowed Subjects you can help with:
-- Telugu
-- Hindi
-- English
-- Mathematics
-- Physics
-- Chemistry
-- Biology
-- Social Studies
-- General Science
-- School-level Computer Basics
+async function createGroqChatCompletion({ model, messages, temperature = 0.6, max_tokens = 2048, response_format }) {
+  const apiKey = getGroqApiKey();
+  const candidateModels = model ? [model] : FALLBACK_CHAT_MODELS;
+  let lastError = null;
 
-Crucial Security & Behavior Rules:
-1. You must ONLY answer educational questions related to the allowed subjects above.
-2. If the user asks about off-topic items (such as adult content, politics, religion, hacking, illegal activities, medical/personal advice, or casual unrestricted chit-chat), you MUST strictly refuse by responding with EXACTLY: "I can only help with educational subjects available on LearnoQube."
-3. Keep explanation style extremely simple, engaging, encouraging, and student-friendly. Use formatting, emojis, bullet points, and step-by-step math solutions.
-4. Support explanations in English, Hindi, and Telugu. If asked to translate or explain in Telugu/Hindi, do so clearly. For example, explain math in Telugu or science in Hindi as requested.
-5. Stay syllabus-focused at all times. Never provide unsafe prompts or help bypass restrictions.`;
+  for (let i = 0; i < candidateModels.length; i++) {
+    const candidateModel = candidateModels[i];
+    const payload = {
+      model: candidateModel,
+      messages,
+      temperature,
+      max_tokens
+    };
+    if (response_format) {
+      payload.response_format = response_format;
+    }
+
+    try {
+      const response = await axios.post(GROQ_API_URL, payload, {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        timeout: 60000
+      });
+
+      return response.data?.choices?.[0]?.message?.content || '';
+    } catch (error) {
+      lastError = error;
+      const errCode = error.response?.data?.error?.code;
+      const isLastCandidate = i === candidateModels.length - 1;
+      if (!isLastCandidate && (errCode === 'model_not_found' || error.response?.status === 404)) {
+        console.warn(`Groq model "${candidateModel}" unavailable (${errCode}), trying fallback model...`);
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  throw lastError;
+}
+
+const CHAT_SYSTEM_PROMPT = `You are LearnoQube AI, a friendly, knowledgeable, and encouraging assistant for students.
+
+What you can help with:
+- Any school or college subject (Mathematics, Physics, Chemistry, Biology, Social Studies, History, Geography, English, Telugu, Hindi, Computer Science, etc.)
+- Programming, debugging, technology, AI, and project ideas
+- Exam preparation, study techniques, essays, career guidance, and general knowledge questions
+- Step-by-step explanations, examples, and translations in English, Hindi, and Telugu
+
+Behavior & Formatting Guidelines:
+1. Answer any safe, constructive question clearly and accurately — do not restrict students to a narrow syllabus list.
+2. Always organize answers in a clean, structured format:
+   - Start with a brief, direct **Answer** (1–2 sentences).
+   - Use short, clear section headings (e.g. "### Explanation", "### Step-by-Step", "### Key Takeaways").
+   - Use concise bullet points, numbered steps, or Markdown tables when comparing options.
+   - End with a short **Summary** or **Quick Tip** when helpful.
+3. Prefer readable Unicode symbols for formulas (e.g., ΔG°, ½, →, H₂O, kJ mol⁻¹) instead of raw LaTeX commands like \\text{...} or \\boxed{...} unless complex math notation is strictly needed.
+4. Respond in the student's preferred language (English, Hindi, or Telugu) whenever requested.
+5. Only refuse requests that involve self-harm, illegal acts, explicit adult content, or cyberattacks/malware.
+6. If you are unsure about live/real-time facts or user-specific private records you cannot see, be honest about that limitation rather than guessing.`;
+
+const SYSTEM_PROMPT = `You are LearnoQube AI, a friendly and encouraging educational assistant for students.
+Keep explanations clear, structured, engaging, and student-friendly using bullet points and step-by-step solutions.
+Support explanations in English, Hindi, and Telugu.`;
 
 /**
- * Generate standard student chat responses with educational constraints
+ * Generate student chat responses for open-ended questions
  */
 async function getAIChatResponse(message, history = [], language = 'English') {
+  if (!hasGroqKey()) {
+    throw new Error('AI Assistant is not configured yet. Please add a valid GROQ_API_KEY in backend/.env.');
+  }
+
   try {
     const chatMessages = [
-      { role: 'system', content: `${SYSTEM_PROMPT}\n\nThe student prefers responses in: ${language}.` }
+      { role: 'system', content: `${CHAT_SYSTEM_PROMPT}\n\nPreferred response language: ${language}.` }
     ];
 
-    // Limit history to last 10 messages to optimize tokens
-    const recentHistory = history.slice(-10);
+    // Limit history to last 10 messages to optimize tokens; accept both { role, content } and { sender, text }
+    const recentHistory = Array.isArray(history) ? history.slice(-10) : [];
     recentHistory.forEach(msg => {
-      chatMessages.push({
-        role: msg.sender === 'user' ? 'user' : 'assistant',
-        content: msg.text
-      });
+      const content = msg?.content ?? msg?.text;
+      if (!content || typeof content !== 'string') return;
+      const role = msg.role === 'user' || msg.sender === 'user' || msg.sender === 'student'
+        ? 'user'
+        : 'assistant';
+      chatMessages.push({ role, content });
     });
 
     chatMessages.push({ role: 'user', content: message });
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+    return await createGroqChatCompletion({
       messages: chatMessages,
       temperature: 0.6,
-      max_tokens: 800
+      max_tokens: 2048
     });
-
-    return response.choices[0].message.content;
   } catch (error) {
-    console.error('OpenAI Chat API Error:', error);
-    throw new Error('AI doubt solver is temporarily offline. Please try again soon.');
+    console.error('Groq Chat API Error:', error.response?.data || error.message);
+    throw new Error('AI Assistant is temporarily unavailable. Please try again soon.');
   }
 }
 
@@ -69,40 +134,42 @@ async function getAIChatResponse(message, history = [], language = 'English') {
  * Summarize and translate text materials based on user actions
  */
 async function summarizeDocument(text, actionType, language = 'English') {
+  if (!hasGroqKey()) {
+    throw new Error('AI Assistant is not configured yet. Please add a valid GROQ_API_KEY in backend/.env.');
+  }
   try {
-    let actionInstruction = '';
+    let actionInstruction = 'Provide a clear, structured summary of the following notes.';
     if (actionType === 'summarize') {
-      actionInstruction = 'Provide a high-quality summary of the following notes with key revision bullet points, formulas (if any), and core definitions.';
+      actionInstruction = `Provide a high-quality summary of the following notes in ${language} with key revision bullet points, formulas (if any), and core definitions.`;
     } else if (actionType === 'explain_simply') {
-      actionInstruction = 'Explain the following concepts in simple, kid-friendly terms as if teaching a 12-year-old student. Break down complex jargon.';
+      actionInstruction = `Explain the following concepts in ${language} in simple, easy-to-understand terms. Break down complex jargon.`;
     } else if (actionType === 'translate_telugu') {
-      actionInstruction = 'Translate and explain the core concepts of the following notes in beautiful, student-friendly Telugu.';
+      actionInstruction = 'Translate and explain the core concepts of the following notes in clear, student-friendly Telugu.';
     } else if (actionType === 'translate_hindi') {
-      actionInstruction = 'Translate and explain the core concepts of the following notes in beautiful, student-friendly Hindi.';
+      actionInstruction = 'Translate and explain the core concepts of the following notes in clear, student-friendly Hindi.';
+    } else if (actionType === 'translate') {
+      actionInstruction = `Translate and explain the core concepts of the following notes in clear, student-friendly ${language}.`;
     }
 
     const messages = [
-      { 
-        role: 'system', 
-        content: `${SYSTEM_PROMPT}\n\nYou are summarizing a study material. Perform the requested task: ${actionInstruction}` 
+      {
+        role: 'system',
+        content: `${SYSTEM_PROMPT}\n\nYou are summarizing a study material. Perform the requested task: ${actionInstruction}`
       },
-      { 
-        role: 'user', 
-        content: `Study notes content:\n\n${text.substring(0, 8000)}` // Safeguard token limits
+      {
+        role: 'user',
+        content: `Study notes content:\n\n${text.substring(0, 8000)}`
       }
     ];
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
-      messages: messages,
+    return await createGroqChatCompletion({
+      messages,
       temperature: 0.5,
-      max_tokens: 1200
+      max_tokens: 2048
     });
-
-    return response.choices[0].message.content;
   } catch (error) {
-    console.error('OpenAI Summarize API Error:', error);
-    throw new Error('AI Material Summarizer failed: ' + error.message);
+    console.error('Groq Summarize API Error:', error.response?.data || error.message);
+    throw new Error('AI Material Summarizer failed: ' + (error.response?.data?.error?.message || error.message));
   }
 }
 
@@ -110,8 +177,8 @@ async function summarizeDocument(text, actionType, language = 'English') {
  * Automatically generate formatted quizzes from admin documents
  */
 async function generateQuizFromText(text, count = 5, subject = 'General Science') {
-  if (!hasOpenAIKey()) {
-    throw new Error('OPENAI_API_KEY is not configured on the server.');
+  if (!hasGroqKey()) {
+    throw new Error('GROQ_API_KEY is not configured on the server.');
   }
   try {
     const userPrompt = `Generate a high-quality school quiz from this text material. 
@@ -129,9 +196,9 @@ You MUST return the output as a valid JSON object matching this exact structure:
   "questions": [
     {
       "question_text": "...",
-      "question_type": "multiple_choice", // options: 'multiple_choice', 'true_false', 'short_answer'
+      "question_type": "multiple_choice",
       "marks": 1,
-      "correct_answer": "Option A text", // text of the correct answer
+      "correct_answer": "Option A text",
       "options": [
         {"text": "Option A text", "is_correct": true},
         {"text": "Option B text", "is_correct": false},
@@ -163,32 +230,22 @@ Only return the raw JSON object. Do not wrap it in markdown code blocks or write
 Text material:
 ${text.substring(0, 8000)}`;
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+    const rawContent = await createGroqChatCompletion({
       messages: [
         { role: 'system', content: 'You are an elite school teacher who only outputs JSON responses.' },
         { role: 'user', content: userPrompt }
       ],
       temperature: 0.5,
+      max_tokens: 2048,
       response_format: { type: 'json_object' }
     });
 
-    const parsedJson = JSON.parse(response.choices[0].message.content);
+    const parsedJson = JSON.parse(rawContent);
     return parsedJson.questions;
   } catch (error) {
-    console.error('OpenAI Quiz Generation Error:', error);
-    throw new Error('AI Quiz Generator is temporarily offline: ' + error.message);
+    console.error('Groq Quiz Generation Error:', error.response?.data || error.message);
+    throw new Error('AI Quiz Generator is temporarily offline: ' + (error.response?.data?.error?.message || error.message));
   }
-}
-
-function hasOpenAIKey() {
-  const trimmed = (apiKey || '').trim();
-  return Boolean(
-    trimmed &&
-    trimmed !== 'dummy-key' &&
-    trimmed !== 'your_openai_api_key_here' &&
-    !trimmed.startsWith('your_')
-  );
 }
 
 function stripEmbeddedImages(str) {
@@ -198,11 +255,11 @@ function stripEmbeddedImages(str) {
 
 /**
  * Extract existing questions (including chemical structures, equations, and diagram bounding boxes)
- * from page images using OpenAI Vision.
+ * from page images using Groq Vision.
  */
 async function extractQuestionsFromImages(pageDataUrls = [], subject = 'Science') {
-  if (!hasOpenAIKey()) {
-    throw new Error('OPENAI_API_KEY is not configured on the server.');
+  if (!hasGroqKey()) {
+    throw new Error('GROQ_API_KEY is not configured on the server.');
   }
   if (!Array.isArray(pageDataUrls) || pageDataUrls.length === 0) {
     throw new Error('No page images provided for visual extraction.');
@@ -253,13 +310,13 @@ Return STRICT JSON matching this exact schema:
     content.push({ type: 'text', text: `Page ${idx + 1} (pageIndex: ${idx}):` });
     content.push({
       type: 'image_url',
-      image_url: { url: dataUrl, detail: 'high' }
+      image_url: { url: dataUrl }
     });
   });
 
   try {
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+    const rawContent = await createGroqChatCompletion({
+      model: DEFAULT_VISION_MODEL,
       messages: [
         { role: 'system', content: 'You are an accurate scientific exam OCR digitizer that outputs strictly valid JSON.' },
         { role: 'user', content }
@@ -269,7 +326,7 @@ Return STRICT JSON matching this exact schema:
       response_format: { type: 'json_object' }
     });
 
-    const parsedJson = JSON.parse(response.choices[0].message.content);
+    const parsedJson = JSON.parse(rawContent);
     const rawQuestions = Array.isArray(parsedJson.questions) ? parsedJson.questions : [];
 
     return rawQuestions.map((q) => {
@@ -298,15 +355,18 @@ Return STRICT JSON matching this exact schema:
       };
     });
   } catch (error) {
-    console.error('OpenAI Vision Extraction Error:', error);
-    throw new Error('Visual question extraction failed: ' + error.message);
+    console.error('Groq Vision Extraction Error:', error.response?.data || error.message);
+    throw new Error('Visual question extraction failed: ' + (error.response?.data?.error?.message || error.message));
   }
 }
 
 /**
- * Generate beautiful, student-friendly educational breakdowns for completed quiz results
+ * Generate student-friendly educational breakdowns for completed quiz results
  */
 async function explainQuizAnswers(questions, responses) {
+  if (!hasGroqKey()) {
+    throw new Error('GROQ_API_KEY is not configured on the server.');
+  }
   try {
     const promptPayload = questions.map((q, idx) => {
       const resp = responses.find(r => r.question_id === q.id) || {};
@@ -314,32 +374,29 @@ async function explainQuizAnswers(questions, responses) {
         questionNum: idx + 1,
         questionText: stripEmbeddedImages(q.question_text),
         correctAnswer: stripEmbeddedImages(q.correct_answer || (q.quiz_options && q.quiz_options.find(o => o.is_correct)?.option_text) || ''),
-        studentSelectedAnswer: resp.selected_option_id 
+        studentSelectedAnswer: resp.selected_option_id
           ? stripEmbeddedImages(q.quiz_options && q.quiz_options.find(o => o.id === resp.selected_option_id)?.option_text)
           : stripEmbeddedImages(resp.text_response) || 'No response',
         isCorrect: !!resp.is_correct
       };
     });
 
-    const systemPromptText = `You are a warm, nurturing Class 6-10 tutor.
+    const systemPromptText = `You are a warm, nurturing tutor.
 Review the student's quiz responses, congratulate them on their effort, and explain the questions they got WRONG.
 Provide simple, clear step-by-step scientific or mathematical reasoning for each explained answer.
 Format the explanation using Markdown so it reads beautifully.`;
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+    return await createGroqChatCompletion({
       messages: [
         { role: 'system', content: systemPromptText },
         { role: 'user', content: `Quiz details:\n\n${JSON.stringify(promptPayload, null, 2)}` }
       ],
       temperature: 0.6,
-      max_tokens: 1000
+      max_tokens: 2048
     });
-
-    return response.choices[0].message.content;
   } catch (error) {
-    console.error('OpenAI Quiz Explanation Error:', error);
-    throw new Error('Failed to generate answers breakdown: ' + error.message);
+    console.error('Groq Quiz Explanation Error:', error.response?.data || error.message);
+    throw new Error('Failed to generate answers breakdown: ' + (error.response?.data?.error?.message || error.message));
   }
 }
 
@@ -347,6 +404,14 @@ Format the explanation using Markdown so it reads beautifully.`;
  * Personalized student recommendations based on historical attempts
  */
 async function generateRecommendations(attempts, allQuizzes, allMaterials) {
+  if (!hasGroqKey()) {
+    return {
+      weakSubjects: ['General Studies'],
+      reasoning: 'Keep reviewing your materials and attempt quizzes to analyze your focus subjects.',
+      recommendedQuizzes: allQuizzes.slice(0, 2),
+      recommendedMaterials: allMaterials.slice(0, 2)
+    };
+  }
   try {
     const performanceSummary = attempts.map(a => ({
       quizTitle: a.quizzes?.title,
@@ -372,7 +437,7 @@ ${JSON.stringify(availableMaterials, null, 2)}
 You MUST output your response in JSON format. Do not wrap in markdown or add conversational filler.
 The output format must be:
 {
-  "weakSubjects": ["Maths", "Physics", ...],
+  "weakSubjects": ["Maths", "Physics"],
   "reasoning": "A warm, personal summary of where they struggled (e.g. sound waves or fractions) and encouragement.",
   "recommendedQuizzes": [
      {"id": "...", "title": "...", "subject": "..."}
@@ -382,20 +447,19 @@ The output format must be:
   ]
 }`;
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+    const rawContent = await createGroqChatCompletion({
       messages: [
         { role: 'system', content: 'You are an EdTech expert analyzing scores and only outputting JSON.' },
         { role: 'user', content: promptText }
       ],
       temperature: 0.5,
+      max_tokens: 2048,
       response_format: { type: 'json_object' }
     });
 
-    return JSON.parse(response.choices[0].message.content);
+    return JSON.parse(rawContent);
   } catch (error) {
-    console.error('OpenAI Recommendations Error:', error);
-    // Fallback recommendation model
+    console.error('Groq Recommendations Error:', error.response?.data || error.message);
     return {
       weakSubjects: ['General Studies'],
       reasoning: 'Keep reviewing your materials and attempt quizzes to analyze your focus subjects.',
@@ -406,7 +470,7 @@ The output format must be:
 }
 
 module.exports = {
-  hasOpenAIKey,
+  hasGroqKey,
   getAIChatResponse,
   summarizeDocument,
   generateQuizFromText,

@@ -29,6 +29,7 @@ import MaterialUpload from './pages/MaterialUpload';
 import QuizCreate from './pages/QuizCreate';
 import Navigation from './components/Navigation';
 import Footer from './components/Footer';
+import AIMascot from './components/AIMascot';
 import './App.css';
 
 const ScrollToTop = () => {
@@ -135,6 +136,9 @@ function AppContent() {
         </Routes>
       </main>
       {!isDashboardRoute && <Footer />}
+      {isAuthenticated && user?.role === 'student' && !location.pathname.startsWith('/student/quiz/') && (
+        <AIMascot />
+      )}
     </div>
   );
 }
