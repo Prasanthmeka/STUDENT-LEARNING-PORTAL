@@ -61,9 +61,42 @@ export function mergeRichTextAndImage(text, image) {
   return cleanText ? `${cleanText}\n${imgTag}` : imgTag;
 }
 
+function groupTextLinesWithTables(lines) {
+  const blocks = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    if (lines[i].includes(' | ')) {
+      const tableRows = [];
+      let j = i;
+      while (j < lines.length && lines[j].includes(' | ')) {
+        tableRows.push(lines[j].split(' | ').map((cell) => cell.trim()));
+        j++;
+      }
+      if (tableRows.length >= 2) {
+        blocks.push({ type: 'table', rows: tableRows });
+        i = j;
+        continue;
+      }
+    }
+
+    const textLines = [];
+    while (i < lines.length && !(lines[i].includes(' | ') && i + 1 < lines.length && lines[i + 1].includes(' | '))) {
+      textLines.push(lines[i]);
+      i++;
+    }
+    if (textLines.length > 0) {
+      blocks.push({ type: 'lines', lines: textLines });
+    }
+  }
+
+  return blocks;
+}
+
 /**
  * Renders question stems, options, and explanations that may contain:
  * - Multi-line text & chemical formulas (with ^{...} / _{...} or Unicode sub/superscripts)
+ * - Pipe-delimited Match-the-Following tables (e.g. LIST-I | LIST-II)
  * - Embedded Markdown diagram images ![diagram](data:image/... or URL)
  */
 const RichQuizContent = ({ content, className = '', imageClassName = '' }) => {
@@ -119,14 +152,48 @@ const RichQuizContent = ({ content, className = '', imageClassName = '' }) => {
         }
 
         const lines = seg.value.split('\n');
+        const blocks = groupTextLinesWithTables(lines);
+
         return (
-          <div key={`txt-${idx}`} className="whitespace-pre-wrap break-words leading-relaxed">
-            {lines.map((line, lIdx) => (
-              <React.Fragment key={`line-${idx}-${lIdx}`}>
-                {renderFormattedLine(line, `${idx}-${lIdx}`)}
-                {lIdx < lines.length - 1 && <br />}
-              </React.Fragment>
-            ))}
+          <div key={`txt-${idx}`} className="space-y-2 leading-relaxed">
+            {blocks.map((block, bIdx) => {
+              if (block.type === 'table') {
+                return (
+                  <div key={`tbl-${idx}-${bIdx}`} className="overflow-x-auto my-2">
+                    <table className="w-full border-collapse border border-slate-300 dark:border-slate-600 text-sm">
+                      <tbody>
+                        {block.rows.map((cells, rIdx) => (
+                          <tr
+                            key={`tr-${idx}-${bIdx}-${rIdx}`}
+                            className={rIdx === 0 ? 'font-semibold bg-slate-100/70 dark:bg-slate-800/70' : ''}
+                          >
+                            {cells.map((cell, cIdx) => (
+                              <td
+                                key={`td-${idx}-${bIdx}-${rIdx}-${cIdx}`}
+                                className="border border-slate-300 dark:border-slate-600 px-3 py-1.5 align-top"
+                              >
+                                {renderFormattedLine(cell, `${idx}-${bIdx}-${rIdx}-${cIdx}`)}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              }
+
+              return (
+                <div key={`lines-${idx}-${bIdx}`} className="whitespace-pre-wrap break-words">
+                  {block.lines.map((line, lIdx) => (
+                    <React.Fragment key={`line-${idx}-${bIdx}-${lIdx}`}>
+                      {renderFormattedLine(line, `${idx}-${bIdx}-${lIdx}`)}
+                      {lIdx < block.lines.length - 1 && <br />}
+                    </React.Fragment>
+                  ))}
+                </div>
+              );
+            })}
           </div>
         );
       })}
