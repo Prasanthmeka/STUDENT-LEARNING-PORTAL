@@ -233,4 +233,111 @@ Answer Key:
       }
     }
   });
+
+  test('parses Match-the-Following Question 10 in DOCX table format and PDF row/cell/column formats', async () => {
+    // 1. DOCX <w:tbl> format
+    const zip = new AdmZip();
+    const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>10. Match the following Type Questions:</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tr><w:tc><w:p><w:r><w:t>LIST-I</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>LIST-II</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>A) H_P &gt; H_R</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>1) Exothermic</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>B) PΔV</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>2) Total heat content</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>C) E+PV</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>3) ΔH is positive</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>D) H_R &gt; H_P</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>4) Zero at constant volume</w:t></w:r></w:p></w:tc></w:tr>
+    </w:tbl>
+    <w:p><w:r><w:t>1) A-3, B-4, C-2, D-1</w:t></w:r></w:p>
+    <w:p><w:r><w:t>2) A-2, B-3, C-1, D-4</w:t></w:r></w:p>
+    <w:p><w:r><w:t>3) A-1, B-3, C-4, D-2</w:t></w:r></w:p>
+    <w:p><w:r><w:t>4) A-1, B-4, C-2, D-3</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Correct Answer: 1</w:t></w:r></w:p>
+  </w:body>
+</w:document>`;
+    zip.addFile('word/document.xml', Buffer.from(documentXml, 'utf8'));
+
+    const tmpPath = path.join(os.tmpdir(), `test-match-${Date.now()}.docx`);
+    zip.writeZip(tmpPath);
+
+    try {
+      const extractedText = await extractTextFromDocument(
+        tmpPath,
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+      const docxQuestions = parseQuestionsFromText(extractedText);
+      expect(docxQuestions).toHaveLength(1);
+      expect(docxQuestions[0].question_text).toContain('Match the following Type Questions:');
+      expect(docxQuestions[0].question_text).toContain('LIST-I | LIST-II');
+      expect(docxQuestions[0].question_text).toContain('A) H_P > H_R | 1) Exothermic');
+      expect(docxQuestions[0].question_text).toContain('D) H_R > H_P | 4) Zero at constant volume');
+      expect(docxQuestions[0].options.map((o) => o.text)).toEqual([
+        'A-3, B-4, C-2, D-1',
+        'A-2, B-3, C-1, D-4',
+        'A-1, B-3, C-4, D-2',
+        'A-1, B-4, C-2, D-3'
+      ]);
+      expect(docxQuestions[0].options[0].is_correct).toBe(true);
+      expect(docxQuestions[0].correct_answer).toBe('A');
+    } finally {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    }
+
+    // 2. PDF space-separated rows
+    const pdfRows = `
+10. Match the following Type Questions:
+LIST-I LIST-II
+A) H_P > H_R 1) Exothermic
+B) PΔV 2) Total heat content
+C) E+PV 3) ΔH is positive
+D) H_R > H_P 4) Zero at constant volume
+1) A-3, B-4, C-2, D-1
+2) A-2, B-3, C-1, D-4
+3) A-1, B-3, C-4, D-2
+4) A-1, B-4, C-2, D-3
+Correct Answer: 1
+`;
+    const rowQuestions = parseQuestionsFromText(pdfRows);
+    expect(rowQuestions).toHaveLength(1);
+    expect(rowQuestions[0].question_text).toContain('A) H_P > H_R | 1) Exothermic');
+    expect(rowQuestions[0].options).toHaveLength(4);
+    expect(rowQuestions[0].options[0].is_correct).toBe(true);
+
+    // 3. Cell-by-cell and column-by-column extraction (starting at Q1)
+    const colByCol = `
+1. Match the following Type Questions:
+LIST-I
+A) H_P > H_R
+B) PΔV
+LIST-II
+1) Exothermic
+2) Total heat content
+1) A-1, B-2
+2) A-2, B-1
+Correct Answer: 2
+`;
+    const colQuestions = parseQuestionsFromText(colByCol);
+    expect(colQuestions).toHaveLength(1);
+    expect(colQuestions[0].question_text).toContain('1) Exothermic');
+    expect(colQuestions[0].question_text).toContain('2) Total heat content');
+    expect(colQuestions[0].options.map((o) => o.text)).toEqual(['A-1, B-2', 'A-2, B-1']);
+    expect(colQuestions[0].options[1].is_correct).toBe(true);
+  });
+
+  test('parses 1.Based on this image with (a)-(d) options and numeric Correct Answer: 1', () => {
+    const text = `
+1.Based on this image
+(a) ![diagram](data:image/png;base64,AAA)
+(b) ![diagram](data:image/png;base64,BBB)
+(c) ![diagram](data:image/png;base64,CCC)
+(d) ![diagram](data:image/png;base64,DDD)
+Correct Answer: 1
+`;
+    const questions = parseQuestionsFromText(text);
+    expect(questions).toHaveLength(1);
+    expect(questions[0].question_text).toBe('Based on this image');
+    expect(questions[0].options).toHaveLength(4);
+    expect(questions[0].options[0].is_correct).toBe(true);
+    expect(questions[0].correct_answer).toBe('A');
+  });
 });

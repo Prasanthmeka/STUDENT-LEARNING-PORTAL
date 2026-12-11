@@ -325,6 +325,18 @@ async function extractFromDocx(filePath) {
     const numbering = buildDocxNumberingResolver(zip);
     const outputLines = [];
     const pStack = [];
+    let tableDepth = 0;
+    let currentRowCells = [];
+    let currentCellLines = [];
+    let inTableCell = false;
+
+    const emitLine = (line) => {
+      if (inTableCell && tableDepth === 1) {
+        currentCellLines.push(line);
+      } else {
+        outputLines.push(line);
+      }
+    };
 
     const finalizeParagraph = (para) => {
       const joined = para.parts.join('');
@@ -351,13 +363,49 @@ async function extractFromDocx(filePath) {
         }
       }
 
-      subLines.forEach((l) => outputLines.push(l));
+      subLines.forEach((l) => emitLine(l));
     };
 
-    const xmlTokenRegex = /<(\/)?(w:p|w:pPr|w:numPr)(?=\s|\/|>)[^>]*?(\/)?>|<(w:pStyle|w:ilvl|w:numId)\b[^>]*\bw:val="([^"]*)"[^>]*\/?>|<w:t\b[^>]*>([^<]*)<\/w:t>|<m:t\b[^>]*>([^<]*)<\/m:t>|<(w:tab|w:br|w:cr|w:noBreakHyphen)\b[^>]*\/?>|<a:blip\b[^>]*\br:embed="([^"]+)"[^>]*\/?>|<v:imagedata\b[^>]*\br:id="([^"]+)"[^>]*\/?>/g;
+    const xmlTokenRegex = /<(\/)?(w:tbl|w:tr|w:tc|w:p|w:pPr|w:numPr)(?=\s|\/|>)[^>]*?(\/)?>|<(w:pStyle|w:ilvl|w:numId)\b[^>]*\bw:val="([^"]*)"[^>]*\/?>|<w:t\b[^>]*>([^<]*)<\/w:t>|<m:t\b[^>]*>([^<]*)<\/m:t>|<(w:tab|w:br|w:cr|w:noBreakHyphen)\b[^>]*\/?>|<a:blip\b[^>]*\br:embed="([^"]+)"[^>]*\/?>|<v:imagedata\b[^>]*\br:id="([^"]+)"[^>]*\/?>/g;
     let m;
     while ((m = xmlTokenRegex.exec(docXml)) !== null) {
       const [, isClose, structTag, selfClose, propTag, propVal, wText, mText, specialTag, blipId, vmlId] = m;
+
+      if (structTag === 'w:tbl') {
+        if (!selfClose) {
+          if (isClose) {
+            tableDepth = Math.max(0, tableDepth - 1);
+          } else {
+            tableDepth += 1;
+          }
+        }
+        continue;
+      }
+
+      if (structTag === 'w:tr' && tableDepth === 1 && !selfClose) {
+        if (isClose) {
+          const nonEmptyCells = currentRowCells.filter(Boolean);
+          if (nonEmptyCells.length > 0) {
+            outputLines.push(nonEmptyCells.join(' | '));
+          }
+          currentRowCells = [];
+        } else {
+          currentRowCells = [];
+        }
+        continue;
+      }
+
+      if (structTag === 'w:tc' && tableDepth === 1 && !selfClose) {
+        if (isClose) {
+          inTableCell = false;
+          currentRowCells.push(currentCellLines.join(' ').trim());
+          currentCellLines = [];
+        } else {
+          inTableCell = true;
+          currentCellLines = [];
+        }
+        continue;
+      }
 
       if (structTag === 'w:p') {
         if (isClose) {
@@ -439,6 +487,45 @@ function isNoiseLine(line) {
   return NOISE_LINE_PATTERNS.some((re) => re.test(line.trim()));
 }
 
+function isMatchStem(text) {
+  if (!text) return false;
+  return (
+    /\bmatch\s+(?:the\s+)?(?:following|list|column|columns)\b/i.test(text) ||
+    /\b(?:list|column)\s*[-–]?\s*(?:i|1|a)\b.*\b(?:list|column)\s*[-–]?\s*(?:ii|2|b)\b/i.test(text)
+  );
+}
+
+function isMatchTableHeaderLine(line) {
+  return /^(?:list|column)\s*[-–]?\s*(?:i{1,3}|1|2|a|b)(?:\s*(?:\||&|vs\.?|and)?\s*(?:list|column)\s*[-–]?\s*(?:i{1,3}|1|2|a|b))*\s*$/i.test(
+    line.trim()
+  );
+}
+
+function isPipeTableRow(line) {
+  return line.includes(' | ');
+}
+
+function isMatchPairingOption(line) {
+  const body = line
+    .replace(/^(?:\(([a-eA-E1-5])\)|\[([a-eA-E1-5])\]|([a-eA-E1-5])[\)\.:])\s*/, '')
+    .trim();
+  const pairs = body.match(
+    /(?:^|[\s,(])(?:[a-eA-E]|[p-sP-S]|[1-5]|i{1,3}|iv)\s*[-–>:→]+\s*(?:[a-eA-E]|[p-sP-S]|[1-5]|i{1,3}|iv)(?=$|[\s,);])/gi
+  );
+  return Boolean(pairs && pairs.length >= 2);
+}
+
+function formatSpaceSeparatedMatchRow(line) {
+  if (isMatchPairingOption(line) || isPipeTableRow(line)) return line;
+  const m = line.match(
+    /^((?:\([a-dA-Dp-sP-S]\)|[a-dA-Dp-sP-S][\)\.])\s+.+?)\s+((?:\([1-5iIvV]+\)|[1-5][\)\.]|\b(?:i{1,3}|iv|v)\))\s+.+)$/
+  );
+  if (m) {
+    return `${m[1].trim()} | ${m[2].trim()}`;
+  }
+  return line;
+}
+
 function createEmptyQuestion(questionText, questionNumber = null, questionStyle = 'plain') {
   return {
     question_text: questionText,
@@ -449,7 +536,8 @@ function createEmptyQuestion(questionText, questionNumber = null, questionStyle 
     explanation: '',
     _questionNumber: questionNumber,
     _questionStyle: questionStyle,
-    _optionStyle: null
+    _optionStyle: null,
+    _inMatchTable: isMatchStem(questionText)
   };
 }
 
@@ -531,9 +619,7 @@ function matchSingleOption(line, currentQuestion) {
     const canStartNumeric =
       currentQuestion.options.length === 0 &&
       n === 1 &&
-      currentQuestion._questionStyle !== 'paren' &&
-      currentQuestion._questionStyle !== 'bracket' &&
-      currentQuestion._questionStyle !== 'num_paren';
+      Boolean((currentQuestion.question_text || '').trim());
     const canContinueNumeric =
       currentQuestion._optionStyle === 'numeric' &&
       n === currentQuestion.options.length + 1;
@@ -560,7 +646,7 @@ function matchSingleOption(line, currentQuestion) {
  *   (1) ... (2) ... (3) ... (4) ... (when allowNumeric is true)
  */
 function parseInlineOptionsLine(line, allowNumeric = false) {
-  const letterMarkerRegex = /(?:^|\s)(\([a-eA-E]\)|\[[a-eA-E]\]|[a-eA-E]\)|[a-eA-E][\.:](?=\s|$|!\[))/g;
+  const letterMarkerRegex = /(?:^|\s|\|)(\([a-eA-E]\)|\[[a-eA-E]\]|[a-eA-E]\)|[a-eA-E][\.:](?=\s|$|!\[))/g;
   const markers = [];
   let m;
   while ((m = letterMarkerRegex.exec(line)) !== null) {
@@ -582,14 +668,14 @@ function parseInlineOptionsLine(line, allowNumeric = false) {
       (first === 'B' && letters.includes('D'));
 
     if (isValidSequence) {
-      const prefixText = line.slice(0, markers[0].startIdx).trim();
+      const prefixText = line.slice(0, markers[0].startIdx).replace(/\|\s*$/, '').trim();
       const parsedOptions = markers.map((mk, idx) => {
         const start = mk.endIdx;
         const end = idx + 1 < markers.length ? markers[idx + 1].startIdx : line.length;
         return {
           letter: mk.letter,
           style: 'letter',
-          text: line.slice(start, end).trim()
+          text: line.slice(start, end).replace(/\|\s*$/, '').trim()
         };
       });
       return { prefixText, parsedOptions, style: 'letter' };
@@ -597,7 +683,7 @@ function parseInlineOptionsLine(line, allowNumeric = false) {
   }
 
   if (allowNumeric) {
-    const numMarkerRegex = /(?:^|\s)(\([1-5]\)|\[[1-5]\]|[1-5]\))/g;
+    const numMarkerRegex = /(?:^|\s|\|)(\([1-5]\)|\[[1-5]\]|[1-5]\))/g;
     const numMarkers = [];
     while ((m = numMarkerRegex.exec(line)) !== null) {
       const raw = m[1];
@@ -623,14 +709,14 @@ function parseInlineOptionsLine(line, allowNumeric = false) {
         (first === 2 && nums.includes(4));
 
       if (isValidNumSeq) {
-        const prefixText = line.slice(0, numMarkers[0].startIdx).trim();
+        const prefixText = line.slice(0, numMarkers[0].startIdx).replace(/\|\s*$/, '').trim();
         const parsedOptions = numMarkers.map((mk, idx) => {
           const start = mk.endIdx;
           const end = idx + 1 < numMarkers.length ? numMarkers[idx + 1].startIdx : line.length;
           return {
             letter: mk.letter,
             style: 'numeric',
-            text: line.slice(start, end).trim()
+            text: line.slice(start, end).replace(/\|\s*$/, '').trim()
           };
         });
         return { prefixText, parsedOptions, style: 'numeric' };
@@ -822,6 +908,69 @@ function parseQuestionsFromText(text) {
         inSolutionSection = true;
       }
       continue;
+    }
+
+    // 1.5. Keep Match-the-Following table headers, rows, and list items inside question_text
+    if (currentQuestion && currentQuestion.options.length === 0 && !inSolutionSection) {
+      const inlineCheck = parseInlineOptionsLine(line, true);
+      if (isMatchTableHeaderLine(line) || (isPipeTableRow(line) && !inlineCheck)) {
+        currentQuestion._inMatchTable = true;
+        currentQuestion.question_text = currentQuestion.question_text
+          ? `${currentQuestion.question_text}\n${line}`
+          : line;
+        continue;
+      }
+
+      if (currentQuestion._inMatchTable) {
+        const startsOptionBlock =
+          Boolean(inlineCheck) ||
+          /^(?:\(([a-eA-E1-5])\)|\[([a-eA-E1-5])\]|([a-eA-E1-5])[\)\.:](?=\s|$|!\[)|\((i{1,3}|iv|v)\))/.test(line);
+
+        let shouldExit = false;
+        if (startsOptionBlock) {
+          if (isMatchPairingOption(line)) {
+            shouldExit = true;
+          } else {
+            // Look ahead within this question to see if more table rows/headers or pairing options follow
+            let hasLaterTableOrOptions = false;
+            for (let k = i + 1; k < rawLines.length; k++) {
+              const ahead = rawLines[k];
+              if (isNoiseLine(ahead)) continue;
+              if (/^(?:correct\s+answer|correct\s+option|answer|correct|ans|solution|sol)\.?\s*[:\-–]?/i.test(ahead)) {
+                break;
+              }
+              const aheadQ = matchNumberedQuestion(ahead);
+              if (
+                aheadQ &&
+                currentQuestion._questionNumber &&
+                ((aheadQ.style === currentQuestion._questionStyle &&
+                  aheadQ.num === currentQuestion._questionNumber + 1) ||
+                  aheadQ.num > Math.max(5, currentQuestion._questionNumber))
+              ) {
+                break;
+              }
+              if (isMatchTableHeaderLine(ahead) || isPipeTableRow(ahead) || isMatchPairingOption(ahead)) {
+                hasLaterTableOrOptions = true;
+                break;
+              }
+              if (/^(?:\([b-dB-D]\)|\[[b-dB-D]\]|[b-dB-D][\)\.:])/.test(ahead) && /^(?:\([1-5]\)|[1-5]\))/.test(line)) {
+                hasLaterTableOrOptions = true;
+                break;
+              }
+            }
+            shouldExit = !hasLaterTableOrOptions;
+          }
+        }
+
+        if (!shouldExit) {
+          const formattedRow = formatSpaceSeparatedMatchRow(line);
+          currentQuestion.question_text = currentQuestion.question_text
+            ? `${currentQuestion.question_text}\n${formattedRow}`
+            : formattedRow;
+          continue;
+        }
+        currentQuestion._inMatchTable = false;
+      }
     }
 
     // 2. Check if this line is a single option line FIRST when it could be a numeric option (1) inside an active question
