@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import CustomSelect from '../components/dashboard/CustomSelect';
+import MultiClassSelect, { formatClassSelection } from '../components/dashboard/MultiClassSelect';
 import PlaylistImportPanel from '../components/video/PlaylistImportPanel';
 import { getYoutubePlaylistId } from '../utils/youtubeHelper';
 
@@ -24,7 +25,7 @@ const VideoUpload = () => {
   const [videoTitle, setVideoTitle] = useState('');
   const [videoDescription, setVideoDescription] = useState('');
   const [videoChapter, setVideoChapter] = useState('');
-  const [videoClass, setVideoClass] = useState('Class 6');
+  const [videoClasses, setVideoClasses] = useState(['Class 6']);
   const [videoDuration, setVideoDuration] = useState('45 mins');
   const [videoUrl, setVideoUrl] = useState('');
   const [videoVisibility, setVideoVisibility] = useState('Premium Only');
@@ -51,6 +52,10 @@ const VideoUpload = () => {
       setErrorMessage('Please fill in Title, YouTube Video Link, and Chapter fields.');
       return;
     }
+    if (!videoClasses || videoClasses.length === 0) {
+      setErrorMessage('Please select at least one class.');
+      return;
+    }
 
     setSaving(true);
     setErrorMessage('');
@@ -63,7 +68,7 @@ const VideoUpload = () => {
         url: videoUrl,
         duration: videoDuration || '45 mins',
         video_type: 'recorded',
-        class: videoClass,
+        class: formatClassSelection(videoClasses),
         visibility: videoVisibility,
         subject: currentSubject,
         chapter: videoChapter,
@@ -180,7 +185,7 @@ const VideoUpload = () => {
               <PlaylistImportPanel
                 initialUrl={playlistInitialUrl}
                 subject={currentSubject}
-                defaultClass={videoClass}
+                defaultClass={videoClasses}
                 onCancel={() => navigate(`/admin/subject/${subjectName.toLowerCase()}`)}
                 onSuccess={(res) =>
                   triggerToast(res.message || 'Playlist videos uploaded and published successfully!')
@@ -228,11 +233,10 @@ const VideoUpload = () => {
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Class *</label>
-                    <CustomSelect 
-                      value={videoClass}
-                      onChange={setVideoClass}
-                      options={['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10']}
+                    <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Classes *</label>
+                    <MultiClassSelect
+                      value={videoClasses}
+                      onChange={setVideoClasses}
                     />
                   </div>
                 </div>

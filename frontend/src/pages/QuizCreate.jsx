@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import CustomSelect from '../components/dashboard/CustomSelect';
+import MultiClassSelect, { formatClassSelection } from '../components/dashboard/MultiClassSelect';
 import RichQuizContent, { splitRichTextAndImage } from '../components/RichQuizContent';
 import DiagramCropModal from '../components/DiagramCropModal';
 import {
@@ -43,7 +44,7 @@ const QuizCreate = () => {
   const [quizDifficulty, setQuizDifficulty] = useState('Medium');
   const [quizDuration, setQuizDuration] = useState('20 mins');
   const [passingMarks, setPassingMarks] = useState(50);
-  const [quizClass, setQuizClass] = useState('All Classes');
+  const [quizClasses, setQuizClasses] = useState(['All Classes']);
   const [isCompetitive, setIsCompetitive] = useState(false);
 
   // --- MANUAL ENTRY STATE ---
@@ -216,6 +217,10 @@ const QuizCreate = () => {
       setErrorMessage('Please configure Quiz Title and Chapter before saving.');
       return;
     }
+    if (!quizClasses || quizClasses.length === 0) {
+      setErrorMessage('Please select at least one class before saving.');
+      return;
+    }
 
     // Validate manual questions (allow either text OR diagram image)
     for (let i = 0; i < manualQuestions.length; i++) {
@@ -241,7 +246,7 @@ const QuizCreate = () => {
         difficulty: quizDifficulty,
         passing_marks: parseInt(passingMarks) || 50,
         questions: manualQuestions,
-        class: quizClass,
+        class: formatClassSelection(quizClasses),
         status: 'Active',
         is_competitive: isCompetitive
       };
@@ -334,6 +339,10 @@ const QuizCreate = () => {
     }
     if (!quizTitle.trim() || !quizChapter.trim()) {
       setErrorMessage('Please configure Quiz Title and Chapter before starting extraction.');
+      return;
+    }
+    if (!quizClasses || quizClasses.length === 0) {
+      setErrorMessage('Please select at least one class before starting extraction.');
       return;
     }
 
@@ -552,7 +561,7 @@ const QuizCreate = () => {
         questions: shuffleQuestions 
           ? [...generatedQuestions].sort(() => Math.random() - 0.5) 
           : generatedQuestions,
-        class: quizClass,
+        class: formatClassSelection(quizClasses),
         status: 'Active',
         is_competitive: isCompetitive
       };
@@ -746,11 +755,10 @@ const QuizCreate = () => {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Class *</label>
-                <CustomSelect 
-                  value={quizClass}
-                  onChange={setQuizClass}
-                  options={['All Classes', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10']}
+                <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Classes *</label>
+                <MultiClassSelect
+                  value={quizClasses}
+                  onChange={setQuizClasses}
                   direction="up"
                 />
               </div>

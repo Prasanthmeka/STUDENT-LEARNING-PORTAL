@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ClipboardList } from 'lucide-react';
 import { getApiUrl } from '../services/api';
+import MultiClassSelect, { formatClassSelection } from '../components/dashboard/MultiClassSelect';
 import RichQuizContent from '../components/RichQuizContent';
 import { renderFileToPageImages, hydrateExtractedVisualQuestions } from '../utils/pdfImageHelper';
 import '../styles/AdminQuizzes.css';
@@ -36,7 +37,7 @@ const AdminQuizzes = () => {
     passing_score: 50,
     time_limit_minutes: 30,
     subject: '',
-    class: '',
+    class: [],
     question_numbers: ''
   });
 
@@ -287,6 +288,12 @@ const AdminQuizzes = () => {
       return;
     }
 
+    if (!quizInfo.class || quizInfo.class.length === 0) {
+      setMessage('Please select at least one class');
+      setLoading(false);
+      return;
+    }
+
     try {
       const isImageFile = file.type?.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(file.name || '');
       const isPdfFile = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
@@ -395,7 +402,7 @@ const AdminQuizzes = () => {
         passing_score: quizInfo.passing_score,
         time_limit_minutes: quizInfo.time_limit_minutes,
         subject: quizInfo.subject,
-        class: quizInfo.class,
+        class: formatClassSelection(quizInfo.class),
         questions: extractedQuestions
       };
 
@@ -419,7 +426,7 @@ const AdminQuizzes = () => {
           passing_score: 50,
           time_limit_minutes: 30,
           subject: '',
-          class: '',
+          class: [],
           question_numbers: ''
         });
       }, 2000);
@@ -559,22 +566,13 @@ const AdminQuizzes = () => {
                     </div>
 
                     <div className="form-group">
-                      <label>Class *</label>
-                      <select
-                        name="class"
+                      <label>Classes *</label>
+                      <MultiClassSelect
                         value={quizInfo.class}
-                        onChange={handleQuizInfoChange}
-                        required
+                        onChange={(classes) => setQuizInfo((prev) => ({ ...prev, class: classes }))}
+                        variant="dark"
                         disabled={loading}
-                      >
-                        <option value="">Select Class</option>
-                        <option value="All Classes">All Classes</option>
-                        <option value="Class 6">Class 6</option>
-                        <option value="Class 7">Class 7</option>
-                        <option value="Class 8">Class 8</option>
-                        <option value="Class 9">Class 9</option>
-                        <option value="Class 10">Class 10</option>
-                      </select>
+                      />
                     </div>
 
                     <div className="form-group">
@@ -827,6 +825,7 @@ const AdminQuizzes = () => {
                     </div>
                     <div className="quiz-card-content">
                       <p><strong>Subject:</strong> {quiz.subject || 'N/A'}</p>
+                      <p><strong>Class:</strong> {quiz.class || 'All Classes'}</p>
                       <p><strong>Questions:</strong> {quiz.total_questions || 0}</p>
                       <p><strong>Passing Score:</strong> {quiz.passing_score}%</p>
                       <p><strong>Time Limit:</strong> {quiz.time_limit_minutes} minutes</p>

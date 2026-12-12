@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { materialAPI, getApiUrl } from '../services/api';
+import MultiClassSelect, { formatClassSelection } from '../components/dashboard/MultiClassSelect';
 import '../styles/AdminMaterials.css';
 
 const AdminMaterials = () => {
@@ -13,7 +14,7 @@ const AdminMaterials = () => {
     file_name: '',
     github_url: '',
     file_type: 'pdf',
-    class: '',
+    class: [],
     subject: ''
   });
   const [loading, setLoading] = useState(false);
@@ -57,11 +58,18 @@ const AdminMaterials = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!formData.class || formData.class.length === 0) {
+      setMessage('Please select at least one class.');
+      return;
+    }
     setLoading(true);
     setMessage('');
 
     try {
-      await materialAPI.createMaterial(formData);
+      await materialAPI.createMaterial({
+        ...formData,
+        class: formatClassSelection(formData.class)
+      });
       setMessage('Material uploaded successfully!');
       setFormData({
         title: '',
@@ -69,7 +77,7 @@ const AdminMaterials = () => {
         file_name: '',
         github_url: '',
         file_type: 'pdf',
-        class: '',
+        class: [],
         subject: ''
       });
       setShowForm(false);
@@ -207,21 +215,13 @@ const AdminMaterials = () => {
             </div>
 
             <div className="form-group">
-              <label>Class *</label>
-              <select
-                name="class"
+              <label>Classes *</label>
+              <MultiClassSelect
                 value={formData.class}
-                onChange={handleChange}
-                required
+                onChange={(classes) => setFormData((prev) => ({ ...prev, class: classes }))}
+                variant="dark"
                 disabled={loading}
-              >
-                <option value="">Select Class</option>
-                <option value="Class 6">Class 6</option>
-                <option value="Class 7">Class 7</option>
-                <option value="Class 8">Class 8</option>
-                <option value="Class 9">Class 9</option>
-                <option value="Class 10">Class 10</option>
-              </select>
+              />
             </div>
 
             <div className="form-group">

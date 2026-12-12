@@ -1,6 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { videoAPI } from '../../services/api';
 import CustomSelect from '../dashboard/CustomSelect';
+import MultiClassSelect, {
+  STANDARD_CLASS_OPTIONS,
+  toClassArray,
+  formatClassSelection
+} from '../dashboard/MultiClassSelect';
 import {
   ListVideo,
   Search,
@@ -11,14 +16,6 @@ import {
   Clock,
   Upload
 } from 'lucide-react';
-
-const CLASS_OPTIONS = [
-  { value: 'Class 6', label: 'Class 6' },
-  { value: 'Class 7', label: 'Class 7' },
-  { value: 'Class 8', label: 'Class 8' },
-  { value: 'Class 9', label: 'Class 9' },
-  { value: 'Class 10', label: 'Class 10' }
-];
 
 const SUBJECT_OPTIONS = [
   { value: 'Telugu', label: 'Telugu' },
@@ -41,7 +38,7 @@ const PlaylistImportPanel = ({
 }) => {
   const [playlistUrl, setPlaylistUrl] = useState(initialUrl);
   const [selectedSubject, setSelectedSubject] = useState(subject);
-  const [videoClass, setVideoClass] = useState(defaultClass || 'Class 6');
+  const [videoClasses, setVideoClasses] = useState(() => toClassArray(defaultClass || 'Class 6'));
   const [chapter, setChapter] = useState('');
   const [description, setDescription] = useState('');
 
@@ -116,6 +113,10 @@ const PlaylistImportPanel = ({
       setError('Please select a subject.');
       return;
     }
+    if (!videoClasses || videoClasses.length === 0) {
+      setError('Please select at least one class.');
+      return;
+    }
     if (!playlistData || selectedIds.size === 0) {
       setError('Please fetch a playlist and select at least one video to upload.');
       return;
@@ -131,7 +132,7 @@ const PlaylistImportPanel = ({
         playlist_id: playlistData.playlistId,
         playlist_title: playlistTitle.trim() || playlistData.playlistTitle,
         subject: selectedSubject,
-        class: videoClass,
+        class: formatClassSelection(videoClasses),
         chapter: chapter.trim(),
         description: description.trim(),
         videos: videosToUpload,
@@ -215,13 +216,13 @@ const PlaylistImportPanel = ({
 
         <div className="space-y-1.5">
           <label className="text-[10px] text-slate-450 uppercase tracking-wider block">
-            Class *
+            Classes *
           </label>
-          <CustomSelect
-            value={videoClass}
-            onChange={setVideoClass}
-            options={CLASS_OPTIONS}
-            className="!py-2.5 bg-slate-50 dark:bg-slate-900 border-slate-205 dark:border-slate-850"
+          <MultiClassSelect
+            value={videoClasses}
+            onChange={setVideoClasses}
+            options={STANDARD_CLASS_OPTIONS}
+            className="bg-slate-50 dark:bg-slate-900 border-slate-205 dark:border-slate-850"
           />
         </div>
 
