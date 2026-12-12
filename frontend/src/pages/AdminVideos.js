@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { videoAPI, getApiUrl } from '../services/api';
 import PlaylistImportPanel from '../components/video/PlaylistImportPanel';
+import MultiClassSelect, { formatClassSelection } from '../components/dashboard/MultiClassSelect';
 import { getPlaylistMetaFromVideo } from '../utils/youtubeHelper';
 import '../styles/AdminVideos.css';
 
@@ -16,7 +17,7 @@ const AdminVideos = () => {
     title: '',
     description: '',
     video_type: 'recorded',
-    class: '',
+    class: [],
     youtube_url: '',
     subject: ''
   });
@@ -94,17 +95,24 @@ const AdminVideos = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!formData.class || formData.class.length === 0) {
+      setMessage('Please select at least one class.');
+      return;
+    }
     setLoading(true);
     setMessage('');
 
     try {
-      await videoAPI.createVideo(formData);
+      await videoAPI.createVideo({
+        ...formData,
+        class: formatClassSelection(formData.class)
+      });
       setMessage('Video uploaded successfully!');
       setFormData({
         title: '',
         description: '',
         video_type: 'recorded',
-        class: '',
+        class: [],
         youtube_url: '',
         subject: ''
       });
@@ -339,21 +347,13 @@ const AdminVideos = () => {
             </div>
 
             <div className="form-group">
-              <label>Class *</label>
-              <select
-                name="class"
+              <label>Classes *</label>
+              <MultiClassSelect
                 value={formData.class}
-                onChange={handleChange}
-                required
+                onChange={(classes) => setFormData((prev) => ({ ...prev, class: classes }))}
+                variant="dark"
                 disabled={loading}
-              >
-                <option value="">Select Class</option>
-                <option value="Class 6">Class 6</option>
-                <option value="Class 7">Class 7</option>
-                <option value="Class 8">Class 8</option>
-                <option value="Class 9">Class 9</option>
-                <option value="Class 10">Class 10</option>
-              </select>
+              />
             </div>
 
             <div className="form-group">

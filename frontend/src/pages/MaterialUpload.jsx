@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import CustomSelect from '../components/dashboard/CustomSelect';
+import MultiClassSelect, { formatClassSelection } from '../components/dashboard/MultiClassSelect';
 
 const MaterialUpload = () => {
   const { subjectName } = useParams();
@@ -20,7 +21,7 @@ const MaterialUpload = () => {
   const [materialTitle, setMaterialTitle] = useState('');
   const [materialDescription, setMaterialDescription] = useState('');
   const [materialChapter, setMaterialChapter] = useState('');
-  const [materialClass, setMaterialClass] = useState('Class 6');
+  const [materialClasses, setMaterialClasses] = useState(['Class 6']);
   const [materialUrl, setMaterialUrl] = useState('');
   const [materialVisibility, setMaterialVisibility] = useState('Premium Only');
 
@@ -44,6 +45,10 @@ const MaterialUpload = () => {
       setErrorMessage('Please fill in Material Title, GitHub Raw URL, and Chapter Name fields.');
       return;
     }
+    if (!materialClasses || materialClasses.length === 0) {
+      setErrorMessage('Please select at least one class.');
+      return;
+    }
 
     setSaving(true);
     setErrorMessage('');
@@ -56,7 +61,7 @@ const MaterialUpload = () => {
         file_name: `${materialTitle.toLowerCase().replace(/ /g, '_')}_unit${materialChapter}.pdf`,
         github_url: materialUrl,
         file_type: 'pdf',
-        class: materialClass,
+        class: formatClassSelection(materialClasses),
         subject: currentSubject,
         chapter: materialChapter,
         visibility: materialVisibility,
@@ -174,11 +179,10 @@ const MaterialUpload = () => {
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Class *</label>
-                    <CustomSelect 
-                      value={materialClass}
-                      onChange={setMaterialClass}
-                      options={['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10']}
+                    <label className="text-[10px] text-slate-450 uppercase tracking-wider block">Classes *</label>
+                    <MultiClassSelect
+                      value={materialClasses}
+                      onChange={setMaterialClasses}
                     />
                   </div>
                 </div>

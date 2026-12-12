@@ -4,6 +4,7 @@ const { authenticateToken, authorizeRole } = require('../middleware/auth');
 const { v4: uuidv4 } = require('uuid');
 const multer = require('multer');
 const { extractTextFromDocument, parseQuestionsFromText, hasIncompleteVisualQuestions } = require('../utils/documentParser');
+const { normalizeClassSelection, parseClassList, matchesStudentClass } = require('../utils/classHelper');
 
 const router = express.Router();
 
@@ -120,6 +121,7 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
     }
 
     const finalTotalQuestions = total_questions !== undefined ? total_questions : (questions ? questions.length : 0);
+    const normalizedQuizClass = normalizeClassSelection(req.body.classes ?? req.body.class ?? req.body.quizClass);
 
     const { data: quizData, error: quizError } = await supabase
       .from('quizzes')
@@ -133,7 +135,7 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
           passing_score: finalPassingScore,
           time_limit_minutes: finalTimeLimit,
           subject,
-          class: req.body.class,
+          class: normalizedQuizClass,
           is_published: true, // Manual quizzes are published immediately
           is_competitive: req.body.is_competitive || false
         }
@@ -223,8 +225,12 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
         .select('id, class')
         .eq('role', 'student');
 
-      if (studentsData && studentsData.length > 0) {
-        const permissionsData = studentsData.map(student => ({
+      const eligibleStudents = (studentsData || []).filter(student =>
+        matchesStudentClass(normalizedQuizClass, student.class)
+      );
+
+      if (eligibleStudents.length > 0) {
+        const permissionsData = eligibleStudents.map(student => ({
           id: uuidv4(),
           quiz_id: quizId,
           student_id: student.id,
@@ -424,11 +430,9 @@ router.get('/', async (req, res) => {
             return false;
           }
 
-          // Filter by class only if both student and quiz have a specific class assigned
-          if (studentClass && q.class && q.class.trim() !== '' && q.class !== 'All Classes') {
-            if (studentClass.toLowerCase() !== q.class.toLowerCase()) {
-              return false;
-            }
+          // Filter by class only if both student and quiz have specific class(es) assigned
+          if (!matchesStudentClass(q.class, studentClass)) {
+            return false;
           }
 
           // For standard subject quizzes: must match student's paid subscribed subjects
@@ -1169,6 +1173,8 @@ router.post('/from-document', authenticateToken, authorizeRole(['admin']), async
       else if (subLower === 'social' || subLower === 'social studies') quizSubject = 'Social';
     }
 
+    const normalizedQuizClass = normalizeClassSelection(req.body.classes ?? req.body.class ?? req.body.quizClass);
+
     // Create quiz
     const { data: quizData, error: quizError } = await supabase
       .from('quizzes')
@@ -1182,7 +1188,7 @@ router.post('/from-document', authenticateToken, authorizeRole(['admin']), async
           passing_score: passing_score || 50,
           time_limit_minutes: time_limit_minutes || 30,
           subject: quizSubject,
-          class: req.body.class || req.body.quizClass,
+          class: normalizedQuizClass,
           is_published: true
         }
       ])
@@ -1249,11 +1255,15 @@ router.post('/from-document', authenticateToken, authorizeRole(['admin']), async
     try {
       const { data: studentsData } = await supabase
         .from('users')
-        .select('id')
+        .select('id, class')
         .eq('role', 'student');
 
-      if (studentsData && studentsData.length > 0) {
-        const permissionsData = studentsData.map(student => ({
+      const eligibleStudents = (studentsData || []).filter(student =>
+        matchesStudentClass(normalizedQuizClass, student.class)
+      );
+
+      if (eligibleStudents.length > 0) {
+        const permissionsData = eligibleStudents.map(student => ({
           id: uuidv4(),
           quiz_id: quizId,
           student_id: student.id,
@@ -1612,8 +1622,9 @@ router.put('/:id/publish', authenticateToken, authorizeRole(['admin']), async (r
         .select('id')
         .eq('role', 'student');
 
-      if (quizDetails && quizDetails.class) {
-        studentQuery = studentQuery.eq('class', quizDetails.class);
+      const targetClasses = parseClassList(quizDetails?.class);
+      if (targetClasses.length > 0) {
+        studentQuery = studentQuery.in('class', targetClasses);
       }
 
       const { data: studentsData } = await studentQuery;
@@ -1668,8 +1679,9 @@ router.post('/:id/enable-for-all-students', authenticateToken, authorizeRole(['a
       .select('id')
       .eq('role', 'student');
 
-    if (quizData && quizData.class) {
-      studentQuery = studentQuery.eq('class', quizData.class);
+    const targetClasses = parseClassList(quizData?.class);
+    if (targetClasses.length > 0) {
+      studentQuery = studentQuery.in('class', targetClasses);
     }
 
     const { data: studentsData, error: studentsError } = await studentQuery;

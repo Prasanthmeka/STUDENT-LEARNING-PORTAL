@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import CustomSelect from '../components/dashboard/CustomSelect';
+import MultiClassSelect, { formatClassSelection } from '../components/dashboard/MultiClassSelect';
 import RichQuizContent from '../components/RichQuizContent';
 import PlaylistImportPanel from '../components/video/PlaylistImportPanel';
 import { formatSubmissionDate } from '../utils/dateHelper';
@@ -243,7 +244,7 @@ const AdminSubjectPage = () => {
   const [videoUploadMode, setVideoUploadMode] = useState('single'); // 'single' | 'playlist'
   const [playlistInitialUrl, setPlaylistInitialUrl] = useState('');
   const [videoTitle, setVideoTitle] = useState('');
-  const [videoClass, setVideoClass] = useState('Class 6');
+  const [videoClasses, setVideoClasses] = useState(['Class 6']);
   const [videoUrl, setVideoUrl] = useState('');
   const [videoDescription, setVideoDescription] = useState('');
   const [videoDuration, setVideoDuration] = useState('45 mins');
@@ -254,7 +255,7 @@ const AdminSubjectPage = () => {
 
   // Material Form Fields
   const [materialTitle, setMaterialTitle] = useState('');
-  const [materialClass, setMaterialClass] = useState('Class 6');
+  const [materialClasses, setMaterialClasses] = useState(['Class 6']);
   const [materialDescription, setMaterialDescription] = useState('');
   const [materialChapter, setMaterialChapter] = useState('');
   const [materialVisibility, setMaterialVisibility] = useState('Premium Only');
@@ -357,7 +358,8 @@ const AdminSubjectPage = () => {
             failedRate: '0%',
             status: q.is_published ? 'Active' : 'Draft',
             chapter: q.chapter || '1',
-            difficulty: q.difficulty || 'Medium'
+            difficulty: q.difficulty || 'Medium',
+            class: q.class || 'All Classes'
           };
         }));
         setQuizzes(mappedQuizzes);
@@ -517,6 +519,7 @@ const AdminSubjectPage = () => {
             thumbnail_url: v.thumbnail_url,
             visibility: 'Premium Only',
             chapter: '1',
+            class: v.class || 'All Classes',
             description: meta.cleanDescription || v.description || 'No description provided.',
             playlistId: meta.playlistId,
             playlistIndex: meta.playlistIndex,
@@ -613,6 +616,7 @@ const AdminSubjectPage = () => {
           type: m.file_type || 'PDF',
           visibility: 'Premium Only',
           chapter: '1',
+          class: m.class || 'All Classes',
           downloads: 0
         }));
         setMaterials(mappedMaterials);
@@ -866,6 +870,10 @@ const AdminSubjectPage = () => {
       alert('Please fill in Title, YouTube Video Link, and Chapter fields.');
       return;
     }
+    if (!videoClasses || videoClasses.length === 0) {
+      alert('Please select at least one class.');
+      return;
+    }
     try {
       const response = await fetch(`${getApiUrl()}/videos`, {
         method: 'POST',
@@ -877,7 +885,7 @@ const AdminSubjectPage = () => {
           title: `${videoTitle} - Unit ${videoChapter}`,
           description: videoDescription || 'No description provided.',
           video_type: 'recorded',
-          class: videoClass,
+          class: formatClassSelection(videoClasses),
           youtube_url: videoUrl,
           subject: currentSubject,
           is_published: true
@@ -910,6 +918,10 @@ const AdminSubjectPage = () => {
       alert('Please fill in Title and Chapter fields.');
       return;
     }
+    if (!materialClasses || materialClasses.length === 0) {
+      alert('Please select at least one class.');
+      return;
+    }
     try {
       const response = await fetch(`${getApiUrl()}/materials`, {
         method: 'POST',
@@ -923,7 +935,7 @@ const AdminSubjectPage = () => {
           file_name: `${materialTitle.toLowerCase().replace(/ /g, '_')}_unit_${materialChapter}.pdf`,
           github_url: 'https://github.com', // fallback URL
           file_type: 'pdf',
-          class: materialClass,
+          class: formatClassSelection(materialClasses),
           subject: currentSubject,
           is_published: true
         })
@@ -2269,7 +2281,7 @@ const AdminSubjectPage = () => {
                                 </div>
                                 <div>
                                   <span>{vid.title}</span>
-                                  <span className="block text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase mt-0.5">Chapter {vid.chapter || '1'}</span>
+                                  <span className="block text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase mt-0.5">Chapter {vid.chapter || '1'} • {vid.class || 'All Classes'}</span>
                                 </div>
                               </div>
                             </td>
@@ -2462,7 +2474,7 @@ const AdminSubjectPage = () => {
                                   >
                                     {qz.title}
                                   </span>
-                                  <span className="block text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase mt-0.5">Unit {qz.chapter || '1'} • {qz.difficulty || 'Medium'}</span>
+                                  <span className="block text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase mt-0.5">Unit {qz.chapter || '1'} • {qz.difficulty || 'Medium'} • {qz.class || 'All Classes'}</span>
                                 </div>
                               </div>
                             </td>
@@ -2655,7 +2667,7 @@ const AdminSubjectPage = () => {
                                 </div>
                                 <div>
                                   <span>{mat.title}</span>
-                                  <span className="block text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase mt-0.5">Chapter {mat.chapter || '1'}</span>
+                                  <span className="block text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase mt-0.5">Chapter {mat.chapter || '1'} • {mat.class || 'All Classes'}</span>
                                 </div>
                               </div>
                             </td>
@@ -2904,7 +2916,7 @@ const AdminSubjectPage = () => {
                 <PlaylistImportPanel
                   initialUrl={playlistInitialUrl}
                   subject={currentSubject}
-                  defaultClass={videoClass}
+                  defaultClass={videoClasses}
                   onCancel={() => {
                     setIsAddVideoOpen(false);
                     setVideoUploadMode('single');
@@ -2944,20 +2956,13 @@ const AdminSubjectPage = () => {
                       className="w-full p-3 rounded-xl border border-slate-250 dark:border-slate-850/60 bg-slate-100 dark:bg-slate-900/50 text-slate-550 dark:text-slate-400 cursor-not-allowed opacity-80"
                     />
                   </div>
-                  {/* Field 3: Class (dropdown) */}
+                  {/* Field 3: Class (multi-select) */}
                   <div className="space-y-1.5">
-                    <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Class *</label>
-                    <CustomSelect 
-                      value={videoClass}
-                      onChange={setVideoClass}
-                      options={[
-                        { value: 'Class 6', label: 'Class 6' },
-                        { value: 'Class 7', label: 'Class 7' },
-                        { value: 'Class 8', label: 'Class 8' },
-                        { value: 'Class 9', label: 'Class 9' },
-                        { value: 'Class 10', label: 'Class 10' }
-                      ]}
-                      className="!py-2.5 bg-slate-50 dark:bg-slate-900 border-slate-205 dark:border-slate-850"
+                    <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Classes *</label>
+                    <MultiClassSelect
+                      value={videoClasses}
+                      onChange={setVideoClasses}
+                      className="bg-slate-50 dark:bg-slate-900 border-slate-205 dark:border-slate-850"
                     />
                   </div>
 
@@ -3112,20 +3117,13 @@ const AdminSubjectPage = () => {
                       className="w-full p-3 rounded-xl border border-slate-250 bg-slate-100 dark:bg-slate-900/50 text-slate-555 dark:text-slate-400 cursor-not-allowed opacity-80"
                     />
                   </div>
-                               {/* Field 3: Class dropdown */}
+                               {/* Field 3: Class multi-select */}
                   <div className="space-y-1.5">
-                    <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Class *</label>
-                    <CustomSelect 
-                      value={materialClass}
-                      onChange={setMaterialClass}
-                      options={[
-                        { value: 'Class 6', label: 'Class 6' },
-                        { value: 'Class 7', label: 'Class 7' },
-                        { value: 'Class 8', label: 'Class 8' },
-                        { value: 'Class 9', label: 'Class 9' },
-                        { value: 'Class 10', label: 'Class 10' }
-                      ]}
-                      className="!py-2.5 bg-slate-50 dark:bg-slate-900 border-slate-205 dark:border-slate-850"
+                    <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Classes *</label>
+                    <MultiClassSelect
+                      value={materialClasses}
+                      onChange={setMaterialClasses}
+                      className="bg-slate-50 dark:bg-slate-900 border-slate-205 dark:border-slate-850"
                     />
                   </div>
 

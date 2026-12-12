@@ -2,13 +2,15 @@ const express = require('express');
 const supabase = require('../utils/supabase');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
 const { v4: uuidv4 } = require('uuid');
+const { normalizeClassSelection, matchesStudentClass } = require('../utils/classHelper');
 
 const router = express.Router();
 
 // Upload Study Material (Admin Only)
 router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) => {
   try {
-    let { title, description, file_name, github_url, file_type, subject, class: materialClass } = req.body;
+    let { title, description, file_name, github_url, file_type, subject, class: materialClass, classes } = req.body;
+    const normalizedClass = normalizeClassSelection(classes ?? materialClass);
 
     // Capitalize subject to match DB and UI filters
     if (subject) {
@@ -34,7 +36,7 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
           github_url,
           file_type: file_type || 'pdf',
           subject,
-          class: materialClass,
+          class: normalizedClass,
           uploaded_by: req.user.id,
           is_published: true
         }
@@ -80,7 +82,7 @@ router.get('/', authenticateToken, async (req, res) => {
       
       const filtered = (data || []).filter(m => {
         // Filter by class
-        if (req.user.class && m.class && m.class !== req.user.class) {
+        if (!matchesStudentClass(m.class, req.user.class)) {
           return false;
         }
         return subscribedSubjects.some(s => {
@@ -251,17 +253,21 @@ router.get('/:id', authenticateToken, async (req, res) => {
 // Update Material (Admin Only)
 router.put('/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
   try {
-    const { title, description, is_published, class: materialClass } = req.body;
+    const { title, description, is_published, class: materialClass, classes } = req.body;
+
+    const updatePayload = {
+      title,
+      description,
+      is_published,
+      updated_at: new Date()
+    };
+    if (classes !== undefined || materialClass !== undefined) {
+      updatePayload.class = normalizeClassSelection(classes ?? materialClass);
+    }
 
     const { data, error } = await supabase
       .from('study_materials')
-      .update({
-        title,
-        description,
-        is_published,
-        class: materialClass,
-        updated_at: new Date()
-      })
+      .update(updatePayload)
       .eq('id', req.params.id)
       .eq('uploaded_by', req.user.id)
       .select();

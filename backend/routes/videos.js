@@ -4,6 +4,7 @@ const supabase = require('../utils/supabase');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
 const { v4: uuidv4 } = require('uuid');
 const { fetchYoutubePlaylist, extractPlaylistId } = require('../utils/youtubePlaylist');
+const { normalizeClassSelection, matchesStudentClass } = require('../utils/classHelper');
 
 const router = express.Router();
 
@@ -138,6 +139,7 @@ router.post('/playlist', authenticateToken, authorizeRole(['admin']), async (req
     if (!subject) {
       return res.status(400).json({ error: 'Subject is required.' });
     }
+    const normalizedClass = normalizeClassSelection(req.body.classes ?? videoClass);
 
     const playlistSource = playlist_url || url || playlist_id;
     let resolvedPlaylistId = extractPlaylistId(playlistSource);
@@ -195,7 +197,7 @@ router.post('/playlist', authenticateToken, authorizeRole(['admin']), async (req
             (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null),
           duration_minutes: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : null,
           subject,
-          class: videoClass || null,
+          class: normalizedClass,
           uploaded_by: req.user.id,
           is_published: Boolean(is_published)
         };
@@ -262,6 +264,7 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
     const finalYoutubeUrl = youtube_url || url;
     const finalVideoType = String(video_type || 'recorded').toLowerCase();
     subject = normalizeSubject(subject);
+    const normalizedClass = normalizeClassSelection(req.body.classes ?? videoClass);
 
     const parsedDuration = parseInt(duration_minutes, 10);
 
@@ -278,7 +281,7 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
           thumbnail_url: thumbnail_url || null,
           duration_minutes: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : null,
           subject,
-          class: videoClass,
+          class: normalizedClass,
           uploaded_by: req.user.id,
           is_published: true
         }
@@ -327,7 +330,7 @@ router.get('/', authenticateToken, async (req, res) => {
       
       const filtered = (data || []).filter(v => {
         // Filter by class
-        if (req.user.class && v.class && v.class !== req.user.class) {
+        if (!matchesStudentClass(v.class, req.user.class)) {
           return false;
         }
         return subscribedSubjects.some(s => {
@@ -399,17 +402,21 @@ router.get('/:id', authenticateToken, async (req, res) => {
 // Update Video (Admin Only)
 router.put('/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
   try {
-    const { title, description, is_published, class: videoClass } = req.body;
+    const { title, description, is_published, class: videoClass, classes } = req.body;
+
+    const updatePayload = {
+      title,
+      description,
+      is_published,
+      updated_at: new Date()
+    };
+    if (classes !== undefined || videoClass !== undefined) {
+      updatePayload.class = normalizeClassSelection(classes ?? videoClass);
+    }
 
     const { data, error } = await supabase
       .from('videos')
-      .update({
-        title,
-        description,
-        is_published,
-        class: videoClass,
-        updated_at: new Date()
-      })
+      .update(updatePayload)
       .eq('id', req.params.id)
       .eq('uploaded_by', req.user.id)
       .select();
