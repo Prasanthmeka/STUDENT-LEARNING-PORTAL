@@ -11,6 +11,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import CustomSelect from '../components/dashboard/CustomSelect';
 import MultiClassSelect, { formatClassSelection } from '../components/dashboard/MultiClassSelect';
+import { validateGoogleDriveUrl } from '../utils/driveHelper';
 
 const MaterialUpload = () => {
   const { subjectName } = useParams();
@@ -42,7 +43,12 @@ const MaterialUpload = () => {
   const handleUploadSubmit = async (e) => {
     e.preventDefault();
     if (!materialTitle.trim() || !materialUrl.trim() || !materialChapter.trim()) {
-      setErrorMessage('Please fill in Material Title, GitHub Raw URL, and Chapter Name fields.');
+      setErrorMessage('Please fill in Material Title, Google Drive Link, and Chapter Name fields.');
+      return;
+    }
+    const driveCheck = validateGoogleDriveUrl(materialUrl);
+    if (!driveCheck.valid) {
+      setErrorMessage(driveCheck.error);
       return;
     }
     if (!materialClasses || materialClasses.length === 0) {
@@ -59,7 +65,7 @@ const MaterialUpload = () => {
         title: `${materialTitle} - Unit ${materialChapter}.pdf`,
         description: materialDescription,
         file_name: `${materialTitle.toLowerCase().replace(/ /g, '_')}_unit${materialChapter}.pdf`,
-        github_url: materialUrl,
+        google_drive_url: materialUrl.trim(),
         file_type: 'pdf',
         class: formatClassSelection(materialClasses),
         subject: currentSubject,
@@ -71,9 +77,8 @@ const MaterialUpload = () => {
       await materialAPI.createMaterial(materialData);
       triggerToast('Study material saved and published successfully!');
     } catch (err) {
-      console.warn('Backend API failed, simulating local settings publish:', err);
-      // Fallback/Simulated publishing for robust frontend presentation
-      triggerToast('Study material saved locally (Simulated Database Publish)');
+      console.error('Failed to upload material:', err);
+      setErrorMessage(err.response?.data?.error || 'Failed to save study material. Please check your Google Drive link and try again.');
     } finally {
       setSaving(false);
     }
@@ -124,7 +129,7 @@ const MaterialUpload = () => {
             Add Study Material
           </h1>
           <p className="text-xs font-semibold text-slate-400 dark:text-slate-500 mt-1 max-w-2xl leading-relaxed">
-            Register academic PDFs, notes, or assignments using raw links from your code repositories.
+            Register academic PDFs, notes, or Google Docs using Google Drive sharing links. Students view them directly inside the portal with downloads disabled.
           </p>
         </div>
 
@@ -191,17 +196,17 @@ const MaterialUpload = () => {
               {/* Right Column */}
               <div className="space-y-4">
                 <div className="space-y-1.5">
-                  <label className="text-[10px] text-slate-455 uppercase tracking-wider block">GitHub Raw URL *</label>
+                  <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Google Drive Link *</label>
                   <input 
                     type="url" 
-                    placeholder="https://raw.githubusercontent.com/..."
+                    placeholder="https://drive.google.com/file/d/.../view?usp=sharing"
                     value={materialUrl}
                     onChange={(e) => setMaterialUrl(e.target.value)}
                     required
                     className="w-full p-3 rounded-xl border border-slate-205 dark:border-slate-855 bg-slate-50/50 dark:bg-slate-955/50 text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-950 transition-all duration-150"
                   />
                   <small className="block text-[9px] text-slate-400 dark:text-slate-500 mt-1 leading-normal font-semibold">
-                    Provide the raw direct link to the study resource (e.g. from GitHub). No local file uploading required.
+                    In Google Drive, set sharing to "Anyone with the link" (Viewer) and paste the file link here.
                   </small>
                 </div>
 

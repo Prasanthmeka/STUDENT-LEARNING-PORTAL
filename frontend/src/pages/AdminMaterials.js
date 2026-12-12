@@ -2,17 +2,20 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { materialAPI, getApiUrl } from '../services/api';
 import MultiClassSelect, { formatClassSelection } from '../components/dashboard/MultiClassSelect';
+import MaterialViewerModal from '../components/MaterialViewerModal';
+import { validateGoogleDriveUrl } from '../utils/driveHelper';
 import '../styles/AdminMaterials.css';
 
 const AdminMaterials = () => {
   const navigate = useNavigate();
   const [materials, setMaterials] = useState([]);
   const [showForm, setShowForm] = useState(false);
+  const [previewMaterial, setPreviewMaterial] = useState(null);
   const [formData, setFormData] = useState({
     title: '',
     description: '',
     file_name: '',
-    github_url: '',
+    google_drive_url: '',
     file_type: 'pdf',
     class: [],
     subject: ''
@@ -58,6 +61,11 @@ const AdminMaterials = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const driveCheck = validateGoogleDriveUrl(formData.google_drive_url);
+    if (!driveCheck.valid) {
+      setMessage(driveCheck.error);
+      return;
+    }
     if (!formData.class || formData.class.length === 0) {
       setMessage('Please select at least one class.');
       return;
@@ -68,6 +76,7 @@ const AdminMaterials = () => {
     try {
       await materialAPI.createMaterial({
         ...formData,
+        google_drive_url: formData.google_drive_url.trim(),
         class: formatClassSelection(formData.class)
       });
       setMessage('Material uploaded successfully!');
@@ -75,7 +84,7 @@ const AdminMaterials = () => {
         title: '',
         description: '',
         file_name: '',
-        github_url: '',
+        google_drive_url: '',
         file_type: 'pdf',
         class: [],
         subject: ''
@@ -146,7 +155,7 @@ const AdminMaterials = () => {
       <header className="page-header">
         <button onClick={() => navigate('/admin/dashboard')} className="btn-back">← Back</button>
         <h1>Manage Study Materials</h1>
-        <p>Upload and manage study materials with GitHub links</p>
+        <p>Upload and manage study materials with Google Drive links</p>
       </header>
 
       <div className="container">
@@ -201,17 +210,17 @@ const AdminMaterials = () => {
             </div>
 
             <div className="form-group">
-              <label>GitHub Raw URL *</label>
+              <label>Google Drive Link *</label>
               <input
                 type="url"
-                name="github_url"
-                value={formData.github_url}
+                name="google_drive_url"
+                value={formData.google_drive_url}
                 onChange={handleChange}
                 required
                 disabled={loading}
-                placeholder="https://raw.githubusercontent.com/user/repo/main/file.pdf"
+                placeholder="https://drive.google.com/file/d/.../view?usp=sharing"
               />
-              <small>Get this from GitHub: Right-click file → Raw → Copy URL</small>
+              <small>Share the file on Google Drive ("Anyone with the link" → Viewer) and paste the link here</small>
             </div>
 
             <div className="form-group">
@@ -274,6 +283,13 @@ const AdminMaterials = () => {
                   </div>
                   <div className="material-actions">
                     <button
+                      onClick={() => setPreviewMaterial(material)}
+                      disabled={loading}
+                      className="btn-action btn-publish"
+                    >
+                      View
+                    </button>
+                    <button
                       onClick={() => handlePublish(material.id, material.is_published)}
                       disabled={loading}
                       className={`btn-action ${material.is_published ? 'btn-unpublish' : 'btn-publish'}`}
@@ -294,6 +310,13 @@ const AdminMaterials = () => {
           )}
         </section>
       </div>
+
+      {previewMaterial && (
+        <MaterialViewerModal
+          material={previewMaterial}
+          onClose={() => setPreviewMaterial(null)}
+        />
+      )}
     </div>
   );
 };

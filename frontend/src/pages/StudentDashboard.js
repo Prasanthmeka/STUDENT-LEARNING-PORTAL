@@ -16,7 +16,7 @@ import {
   Play, 
   BookOpen, 
   Trophy, 
-  Download, 
+  FileText, 
   ChevronRight,
   AlertCircle
 } from 'lucide-react';
@@ -158,8 +158,8 @@ const StudentDashboard = () => {
               className="flex items-center justify-between p-4 rounded-2xl bg-gradient-to-r from-blue-500 to-blue-600 text-white font-bold text-xs tracking-wide shadow-md shadow-blue-500/10 hover:shadow-lg hover:shadow-blue-500/20 transition-smooth group"
             >
               <div className="flex items-center gap-2">
-                <Download className="w-4 h-4 group-hover:translate-y-0.5 transition-smooth" />
-                Download Materials
+                <FileText className="w-4 h-4 group-hover:scale-110 transition-smooth" />
+                Study Materials
               </div>
               <ChevronRight className="w-4 h-4 opacity-0 group-hover:opacity-100 transition-smooth" />
             </button>
@@ -218,7 +218,7 @@ const StudentDashboard = () => {
               <span className="text-[10px] font-extrabold text-indigo-500 dark:text-indigo-400 uppercase tracking-widest">LearnoQube Premium</span>
               <h3 className="font-black text-slate-800 dark:text-white text-lg tracking-tight font-sans">Upgrade Your Learning Experience</h3>
               <p className="text-xs text-slate-400 dark:text-slate-500 font-semibold max-w-xl">
-                Unlock detailed step-by-step master class solutions, interactive live classrooms, unlimited mock exams, and customized downloadable study materials.
+                Unlock detailed step-by-step master class solutions, interactive live classrooms, unlimited mock exams, and curated study materials.
               </p>
             </div>
             <button
