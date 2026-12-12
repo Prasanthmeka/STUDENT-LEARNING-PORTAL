@@ -18,9 +18,8 @@ import {
   FileText,
   Play,
   ClipboardList,
-  FileDown,
+  Eye,
   Activity,
-  Upload,
   Video,
   ListVideo,
   ArrowLeft,
@@ -31,6 +30,8 @@ import CustomSelect from '../components/dashboard/CustomSelect';
 import MultiClassSelect, { formatClassSelection } from '../components/dashboard/MultiClassSelect';
 import RichQuizContent from '../components/RichQuizContent';
 import PlaylistImportPanel from '../components/video/PlaylistImportPanel';
+import MaterialViewerModal from '../components/MaterialViewerModal';
+import { validateGoogleDriveUrl } from '../utils/driveHelper';
 import { formatSubmissionDate } from '../utils/dateHelper';
 import {
   getYoutubeId,
@@ -259,8 +260,8 @@ const AdminSubjectPage = () => {
   const [materialDescription, setMaterialDescription] = useState('');
   const [materialChapter, setMaterialChapter] = useState('');
   const [materialVisibility, setMaterialVisibility] = useState('Premium Only');
-  const [dragMaterialActive, setDragMaterialActive] = useState(false);
-  const [materialFile, setMaterialFile] = useState(null);
+  const [materialDriveUrl, setMaterialDriveUrl] = useState('');
+  const [previewMaterial, setPreviewMaterial] = useState(null);
 
   // Quiz Form Fields & Question Builder States
   const [quizTitle, setQuizTitle] = useState('');
@@ -612,8 +613,10 @@ const AdminSubjectPage = () => {
           id: m.id,
           title: m.title,
           size: '2.5 MB',
-          link: m.github_url,
+          link: m.google_drive_url || m.github_url,
           type: m.file_type || 'PDF',
+          file_type: m.file_type || 'pdf',
+          subject: m.subject,
           visibility: 'Premium Only',
           chapter: '1',
           class: m.class || 'All Classes',
@@ -914,8 +917,13 @@ const AdminSubjectPage = () => {
 
   const handleAddMaterialSubmit = async (e) => {
     e.preventDefault();
-    if (!materialTitle.trim() || !materialChapter.trim()) {
-      alert('Please fill in Title and Chapter fields.');
+    if (!materialTitle.trim() || !materialChapter.trim() || !materialDriveUrl.trim()) {
+      alert('Please fill in Title, Google Drive Link, and Chapter fields.');
+      return;
+    }
+    const driveCheck = validateGoogleDriveUrl(materialDriveUrl);
+    if (!driveCheck.valid) {
+      alert(driveCheck.error);
       return;
     }
     if (!materialClasses || materialClasses.length === 0) {
@@ -933,7 +941,7 @@ const AdminSubjectPage = () => {
           title: `${materialTitle} - Unit ${materialChapter}`,
           description: materialDescription || 'No description provided.',
           file_name: `${materialTitle.toLowerCase().replace(/ /g, '_')}_unit_${materialChapter}.pdf`,
-          github_url: 'https://github.com', // fallback URL
+          google_drive_url: materialDriveUrl.trim(),
           file_type: 'pdf',
           class: formatClassSelection(materialClasses),
           subject: currentSubject,
@@ -947,7 +955,7 @@ const AdminSubjectPage = () => {
         setMaterialTitle('');
         setMaterialDescription('');
         setMaterialChapter('');
-        setMaterialFile(null);
+        setMaterialDriveUrl('');
         // Reload real materials list
         loadRealMaterials();
       } else {
@@ -2685,10 +2693,11 @@ const AdminSubjectPage = () => {
                             <td className="py-3.5 px-6 text-center">
                               <div className="flex items-center justify-center gap-2">
                                 <button 
-                                  onClick={() => alert('Simulating file download...')}
-                                  className="p-1.5 rounded-md hover:bg-rose-50 dark:hover:bg-rose-950/30 text-slate-550 hover:text-rose-650 transition-colors duration-150"
+                                  onClick={() => setPreviewMaterial(mat)}
+                                  className="p-1.5 rounded-md hover:bg-indigo-50 dark:hover:bg-indigo-950/30 text-slate-550 hover:text-indigo-600 transition-colors duration-150"
+                                  title="Preview Material"
                                 >
-                                  <FileDown className="w-3.5 h-3.5" />
+                                  <Eye className="w-3.5 h-3.5" />
                                 </button>
                                 <button 
                                   onClick={() => handleDeleteMaterial(mat.id)}
@@ -3153,22 +3162,17 @@ const AdminSubjectPage = () => {
                     />
                   </div>
 
-                  {/* Field 4: File Upload drag state */}
+                  {/* Field 4: Google Drive Link */}
                   <div className="space-y-1.5 flex flex-col justify-between">
-                    <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Upload File</label>
-                    <div 
-                      onDragOver={(e) => { e.preventDefault(); setDragMaterialActive(true); }}
-                      onDragLeave={() => setDragMaterialActive(false)}
-                      onDrop={(e) => { e.preventDefault(); setDragMaterialActive(false); if (e.dataTransfer.files[0]) setMaterialFile(e.dataTransfer.files[0]); }}
-                      onClick={() => alert('Simulating browse. Material file selected.')}
-                      className={`border-2 border-dashed rounded-xl p-3 flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-200 min-h-[50px]
-                        ${dragMaterialActive ? 'border-indigo-500 bg-indigo-500/10 shadow-[0_0_12px_rgba(99,102,241,0.2)]' : materialFile ? 'border-emerald-500 bg-emerald-500/5' : 'border-slate-200 dark:border-slate-800 hover:border-indigo-500/50 hover:bg-slate-50/50 dark:hover:bg-slate-900/50'}`}
-                    >
-                      <Upload className={`w-4 h-4 text-slate-400 dark:text-slate-500 ${materialFile ? 'text-emerald-500' : ''}`} />
-                      <span className="text-[9px] text-slate-500 mt-1">
-                        {materialFile ? `Selected: ${materialFile.name}` : 'Drag & drop file or browse'}
-                      </span>
-                    </div>
+                    <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Google Drive Link *</label>
+                    <input
+                      type="url"
+                      placeholder="https://drive.google.com/file/d/.../view?usp=sharing"
+                      value={materialDriveUrl}
+                      onChange={(e) => setMaterialDriveUrl(e.target.value)}
+                      required
+                      className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-850 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 transition-all duration-200"
+                    />
                   </div>
 
                 </div>
@@ -3748,6 +3752,13 @@ const AdminSubjectPage = () => {
           </div>
         )}
       </AnimatePresence>
+
+      {previewMaterial && (
+        <MaterialViewerModal
+          material={previewMaterial}
+          onClose={() => setPreviewMaterial(null)}
+        />
+      )}
     </AdminLayout>
   );
 };

@@ -81,6 +81,8 @@ export const materialAPI = {
   createMaterial: (materialData) => API.post('/materials', materialData),
   getMaterials: () => API.get('/materials'),
   getMaterial: (id) => API.get(`/materials/${id}`),
+  getMaterialContent: (id) => API.get(`/materials/${id}/content`, { responseType: 'arraybuffer' }),
+  getMaterialViewerFallback: (id) => API.get(`/materials/${id}/viewer-fallback`),
   updateMaterial: (id, data) => API.put(`/materials/${id}`, data),
   deleteMaterial: (id) => API.delete(`/materials/${id}`)
 };

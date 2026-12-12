@@ -9,6 +9,7 @@ const supabase = require('../utils/supabase');
 const { authenticateToken } = require('../middleware/auth');
 const validateEducationalContext = require('../middleware/aiGuardrails');
 const { extractTextFromDocument } = require('../utils/documentParser');
+const { fetchMaterialResource, isGoogleDriveUrl, isLegacyGithubUrl } = require('../utils/driveHelper');
 const {
   getAIChatResponse,
   summarizeDocument,
@@ -29,7 +30,7 @@ const aiLimiter = rateLimit({
 router.use(aiLimiter);
 
 /**
- * Helper to download raw file from GitHub or external URL to a temporary local file
+ * Helper to fetch material from Google Drive or external URL to a temporary local file
  */
 async function downloadMaterialText(url, fileName) {
   const tempDir = path.join(__dirname, '../temp_ai');
@@ -38,7 +39,13 @@ async function downloadMaterialText(url, fileName) {
   }
 
   const tempFilePath = path.join(tempDir, `${uuidv4()}_${fileName}`);
-  
+
+  if (isGoogleDriveUrl(url) || isLegacyGithubUrl(url)) {
+    const { buffer } = await fetchMaterialResource(url, fileName);
+    fs.writeFileSync(tempFilePath, buffer);
+    return tempFilePath;
+  }
+
   const response = await axios({
     method: 'get',
     url: url,

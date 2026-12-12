@@ -1,29 +1,126 @@
 const express = require('express');
+const jwt = require('jsonwebtoken');
 const supabase = require('../utils/supabase');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
 const { v4: uuidv4 } = require('uuid');
 const { normalizeClassSelection, matchesStudentClass } = require('../utils/classHelper');
+const {
+  extractGoogleDriveInfo,
+  isGoogleDriveUrl,
+  getDrivePreviewUrl,
+  verifyDriveFileAccessible,
+  fetchMaterialResource
+} = require('../utils/driveHelper');
 
 const router = express.Router();
+
+function sanitizeMaterialForStudent(material) {
+  if (!material) return material;
+  const { github_url, ...safeFields } = material;
+  return {
+    ...safeFields,
+    source_type: isGoogleDriveUrl(github_url) ? 'google_drive' : 'external'
+  };
+}
+
+function decorateMaterialForAdmin(material) {
+  if (!material) return material;
+  return {
+    ...material,
+    google_drive_url: material.github_url,
+    source_type: isGoogleDriveUrl(material.github_url) ? 'google_drive' : 'external'
+  };
+}
+
+function normalizeSubject(subject) {
+  if (!subject) return subject;
+  const subLower = subject.toLowerCase();
+  if (subLower === 'telugu') return 'Telugu';
+  if (subLower === 'hindi') return 'Hindi';
+  if (subLower === 'english') return 'English';
+  if (subLower === 'maths') return 'Maths';
+  if (subLower === 'physics') return 'Physics';
+  if (subLower === 'chemistry') return 'Chemistry';
+  if (subLower === 'biology') return 'Biology';
+  if (subLower === 'social' || subLower === 'social studies') return 'Social';
+  return subject;
+}
+
+async function authorizeMaterialAccess(user, materialId, headers = {}) {
+  const { data: material, error } = await supabase
+    .from('study_materials')
+    .select('*')
+    .eq('id', materialId)
+    .single();
+
+  if (error || !material) {
+    return { errorStatus: 404, errorMessage: 'Material not found' };
+  }
+
+  if (user && user.role === 'student') {
+    if (!material.is_published) {
+      return { errorStatus: 403, errorMessage: 'This study material is not published yet.' };
+    }
+    if (!matchesStudentClass(material.class, user.class)) {
+      return { errorStatus: 403, errorMessage: 'Access denied. This material is not assigned to your class.' };
+    }
+    const { getSubscribedSubjects } = require('../utils/subscriptionHelper');
+    const subscribedSubjects = await getSubscribedSubjects(user.id, headers);
+    const isSubscribed = subscribedSubjects.some(s => {
+      const sNorm = s.toLowerCase();
+      const mNorm = (material.subject || '').toLowerCase();
+      return sNorm === mNorm ||
+        ((sNorm === 'social' || sNorm === 'social studies') && (mNorm === 'social' || mNorm === 'social studies'));
+    });
+    if (!isSubscribed) {
+      return { errorStatus: 403, errorMessage: 'Access denied. You are not subscribed to this subject.' };
+    }
+  }
+
+  return { material };
+}
 
 // Upload Study Material (Admin Only)
 router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) => {
   try {
-    let { title, description, file_name, github_url, file_type, subject, class: materialClass, classes } = req.body;
-    const normalizedClass = normalizeClassSelection(classes ?? materialClass);
+    let {
+      title,
+      description,
+      file_name,
+      google_drive_url,
+      drive_url,
+      material_url,
+      github_url,
+      file_type,
+      subject,
+      class: materialClass,
+      classes
+    } = req.body;
 
-    // Capitalize subject to match DB and UI filters
-    if (subject) {
-      const subLower = subject.toLowerCase();
-      if (subLower === 'telugu') subject = 'Telugu';
-      else if (subLower === 'hindi') subject = 'Hindi';
-      else if (subLower === 'english') subject = 'English';
-      else if (subLower === 'maths') subject = 'Maths';
-      else if (subLower === 'physics') subject = 'Physics';
-      else if (subLower === 'chemistry') subject = 'Chemistry';
-      else if (subLower === 'biology') subject = 'Biology';
-      else if (subLower === 'social' || subLower === 'social studies') subject = 'Social';
+    const rawUrl = (google_drive_url || drive_url || material_url || github_url || '').trim();
+    const driveInfo = extractGoogleDriveInfo(rawUrl);
+
+    if (!driveInfo) {
+      return res.status(400).json({
+        error: 'Please provide a valid Google Drive file link (e.g. https://drive.google.com/file/d/.../view?usp=sharing).'
+      });
     }
+    if (driveInfo.error) {
+      return res.status(400).json({ error: driveInfo.error });
+    }
+
+    try {
+      await verifyDriveFileAccessible(rawUrl);
+    } catch (verifyErr) {
+      return res.status(verifyErr.statusCode || 400).json({ error: verifyErr.message });
+    }
+
+    const normalizedClass = normalizeClassSelection(classes ?? materialClass);
+    subject = normalizeSubject(subject);
+
+    const safeFileName = (file_name && file_name.trim())
+      ? file_name.trim()
+      : `${(title || 'study_material').toLowerCase().replace(/[^a-z0-9]+/g, '_')}.pdf`;
 
     const { data, error } = await supabase
       .from('study_materials')
@@ -32,8 +129,8 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
           id: uuidv4(),
           title,
           description,
-          file_name,
-          github_url,
+          file_name: safeFileName,
+          github_url: rawUrl,
           file_type: file_type || 'pdf',
           subject,
           class: normalizedClass,
@@ -56,7 +153,10 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
       resourceId: data[0].id
     }).catch(err => console.error('Error dispatching study material upload notification:', err));
 
-    res.status(201).json({ message: 'Study material created successfully', material: data[0] });
+    res.status(201).json({
+      message: 'Study material created successfully',
+      material: decorateMaterialForAdmin(data[0])
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -79,23 +179,25 @@ router.get('/', authenticateToken, async (req, res) => {
     if (req.user && req.user.role === 'student') {
       const { getSubscribedSubjects } = require('../utils/subscriptionHelper');
       const subscribedSubjects = await getSubscribedSubjects(req.user.id, req.headers);
-      
-      const filtered = (data || []).filter(m => {
-        // Filter by class
-        if (!matchesStudentClass(m.class, req.user.class)) {
-          return false;
-        }
-        return subscribedSubjects.some(s => {
-          const sNorm = s.toLowerCase();
-          const mNorm = m.subject?.toLowerCase() || '';
-          return sNorm === mNorm || 
-            ((sNorm === 'social' || sNorm === 'social studies') && (mNorm === 'social' || mNorm === 'social studies'));
-        });
-      });
+
+      const filtered = (data || [])
+        .filter(m => {
+          if (!matchesStudentClass(m.class, req.user.class)) {
+            return false;
+          }
+          return subscribedSubjects.some(s => {
+            const sNorm = s.toLowerCase();
+            const mNorm = m.subject?.toLowerCase() || '';
+            return sNorm === mNorm ||
+              ((sNorm === 'social' || sNorm === 'social studies') && (mNorm === 'social' || mNorm === 'social studies'));
+          });
+        })
+        .map(sanitizeMaterialForStudent);
+
       return res.json(filtered);
     }
 
-    res.json(data);
+    res.json((data || []).map(decorateMaterialForAdmin));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -114,137 +216,129 @@ router.get('/admin', authenticateToken, authorizeRole(['admin']), async (req, re
       return res.status(400).json({ error: error.message });
     }
 
-    res.json(data);
+    res.json((data || []).map(decorateMaterialForAdmin));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Proxy / Render external material content (restricted to GitHub hosts)
+// Stream material bytes inline (authenticated, no download disposition)
+router.get('/:id/content', authenticateToken, async (req, res) => {
+  try {
+    const authResult = await authorizeMaterialAccess(req.user, req.params.id, req.headers);
+    if (authResult.errorStatus) {
+      return res.status(authResult.errorStatus).json({ error: authResult.errorMessage });
+    }
+
+    const { material } = authResult;
+    if (!material.github_url || material.github_url.trim() === 'https://github.com') {
+      return res.status(400).json({
+        error: 'This study material does not have a valid file link. Please ask your teacher/admin to re-upload it with a Google Drive link.'
+      });
+    }
+    const { buffer, contentType } = await fetchMaterialResource(material.github_url, material.file_name);
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+    res.send(buffer);
+  } catch (err) {
+    res.status(err.statusCode || 500).json({
+      error: err.message,
+      previewAvailable: Boolean(err.previewUrl)
+    });
+  }
+});
+
+// Restricted preview embed fallback for non-PDF Office files (e.g. .docx/.pptx/.xlsx)
+router.get('/:id/viewer-fallback', authenticateToken, async (req, res) => {
+  try {
+    const authResult = await authorizeMaterialAccess(req.user, req.params.id, req.headers);
+    if (authResult.errorStatus) {
+      return res.status(authResult.errorStatus).json({ error: authResult.errorMessage });
+    }
+
+    const { material } = authResult;
+    const embedUrl = getDrivePreviewUrl(material.github_url);
+    if (!embedUrl) {
+      return res.status(400).json({ error: 'In-website preview is unavailable for this material.' });
+    }
+
+    res.json({ embedUrl });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Legacy inline proxy endpoint (authenticated via header or query token, always inline)
 router.get('/render', async (req, res) => {
   try {
-    let { url, id, token, subjects } = req.query;
+    const { id, token: queryToken, subjects } = req.query;
+    const authHeader = req.headers['authorization'];
+    const token = (authHeader && authHeader.split(' ')[1]) || queryToken;
 
-    // Secure checking if id and token are provided (Student Workspace Download Link)
-    if (id) {
-      if (!token) return res.status(401).json({ error: 'Missing token query param' });
-
-      const jwt = require('jsonwebtoken');
-      let decoded;
-      try {
-        decoded = jwt.verify(token, process.env.JWT_SECRET || 'your_jwt_secret_here');
-      } catch (e) {
-        return res.status(403).json({ error: 'Invalid or expired token' });
-      }
-
-      const { data: material, error } = await supabase
-        .from('study_materials')
-        .select('*')
-        .eq('id', id)
-        .single();
-
-      if (error || !material) {
-        return res.status(404).json({ error: 'Material not found' });
-      }
-
-      // If student, check if they are subscribed to this subject
-      if (decoded.role === 'student') {
-        const { isSubscribedToSubject } = require('../utils/subscriptionHelper');
-        const headersFallback = { 'x-subscribed-subjects': subjects };
-        const isSubscribed = await isSubscribedToSubject(decoded.id, material.subject, headersFallback);
-        if (!isSubscribed) {
-          return res.status(403).json({ error: 'Access denied. You are not subscribed to this subject.' });
-        }
-      }
-
-      url = material.github_url;
+    if (!id) {
+      return res.status(400).json({ error: 'Missing material id query param' });
+    }
+    if (!token) {
+      return res.status(401).json({ error: 'Authentication required' });
     }
 
-    if (!url) return res.status(400).json({ error: 'Missing url or id query param' });
-
-    const allowedHosts = ['github.com', 'raw.githubusercontent.com', 'gist.githubusercontent.com', 'githubusercontent.com'];
-    let parsed;
+    let decoded;
     try {
-      parsed = new URL(url);
+      decoded = jwt.verify(token, process.env.JWT_SECRET || 'your_jwt_secret_here');
     } catch (e) {
-      return res.status(400).json({ error: 'Invalid url' });
+      return res.status(403).json({ error: 'Invalid or expired token' });
     }
 
-    if (!allowedHosts.some(h => parsed.hostname.includes(h))) {
-      return res.status(400).json({ error: 'Unsupported host' });
+    const headersFallback = {
+      ...req.headers,
+      ...(subjects ? { 'x-subscribed-subjects': subjects } : {})
+    };
+
+    const authResult = await authorizeMaterialAccess(decoded, id, headersFallback);
+    if (authResult.errorStatus) {
+      return res.status(authResult.errorStatus).json({ error: authResult.errorMessage });
     }
 
-    // Convert normal GitHub blob URLs to raw.githubusercontent.com
-    let urlToFetch = url;
-    if (parsed.hostname.includes('github.com')) {
-      const parts = parsed.pathname.split('/');
-      const blobIndex = parts.indexOf('blob');
-      if (blobIndex !== -1) {
-        const user = parts[1];
-        const repo = parts[2];
-        const branch = parts[4];
-        const filePath = parts.slice(5).join('/');
-        urlToFetch = `https://raw.githubusercontent.com/${user}/${repo}/${branch}/${filePath}`;
-      }
+    const { material } = authResult;
+    if (!material.github_url || material.github_url.trim() === 'https://github.com') {
+      return res.status(400).json({
+        error: 'This study material does not have a valid file link. Please ask your teacher/admin to re-upload it with a Google Drive link.'
+      });
     }
+    const { buffer, contentType } = await fetchMaterialResource(material.github_url, material.file_name);
 
-    // Use global fetch (Node 18+).
-    // Support HEAD requests from the frontend probe: return headers only.
     if (req.method === 'HEAD') {
-      const headResp = await fetch(urlToFetch, { method: 'HEAD' });
-      if (!headResp.ok) {
-        return res.status(headResp.status).end();
-      }
-      const headContentType = headResp.headers.get('content-type') || 'application/octet-stream';
-      res.setHeader('content-type', headContentType);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Disposition', 'inline');
       return res.status(200).end();
     }
 
-    const resp = await fetch(urlToFetch);
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => '');
-      return res.status(resp.status).send(text || 'Failed to fetch resource');
-    }
-
-    const contentType = resp.headers.get('content-type') || 'application/octet-stream';
-    const buffer = Buffer.from(await resp.arrayBuffer());
-    res.setHeader('content-type', contentType);
-    // Allow PDFs to render inline in iframes by suggesting inline disposition
-    if (contentType.includes('pdf')) {
-      res.setHeader('content-disposition', `inline; filename="${encodeURIComponent(parsed.pathname.split('/').pop() || 'file.pdf')}"`);
-    } else {
-      // For other types, default to attachment so browsers download
-      res.setHeader('content-disposition', `attachment; filename="${encodeURIComponent(parsed.pathname.split('/').pop() || 'file')}"`);
-    }
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
     res.send(buffer);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 });
 
 // Get Material by ID
 router.get('/:id', authenticateToken, async (req, res) => {
   try {
-    const { data, error } = await supabase
-      .from('study_materials')
-      .select('*')
-      .eq('id', req.params.id)
-      .single();
-
-    if (error || !data) {
-      return res.status(404).json({ error: 'Material not found' });
+    const authResult = await authorizeMaterialAccess(req.user, req.params.id, req.headers);
+    if (authResult.errorStatus) {
+      return res.status(authResult.errorStatus).json({ error: authResult.errorMessage });
     }
 
-    // Security guard for students
     if (req.user && req.user.role === 'student') {
-      const { isSubscribedToSubject } = require('../utils/subscriptionHelper');
-      const isSubscribed = await isSubscribedToSubject(req.user.id, data.subject, req.headers);
-      if (!isSubscribed) {
-        return res.status(403).json({ error: 'Access denied. You are not subscribed to this subject.' });
-      }
+      return res.json(sanitizeMaterialForStudent(authResult.material));
     }
 
-    res.json(data);
+    res.json(decorateMaterialForAdmin(authResult.material));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -253,16 +347,44 @@ router.get('/:id', authenticateToken, async (req, res) => {
 // Update Material (Admin Only)
 router.put('/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
   try {
-    const { title, description, is_published, class: materialClass, classes } = req.body;
-
-    const updatePayload = {
+    const {
       title,
       description,
       is_published,
+      class: materialClass,
+      classes,
+      google_drive_url,
+      drive_url,
+      github_url
+    } = req.body;
+
+    const updatePayload = {
       updated_at: new Date()
     };
+    if (title !== undefined) updatePayload.title = title;
+    if (description !== undefined) updatePayload.description = description;
+    if (is_published !== undefined) updatePayload.is_published = is_published;
     if (classes !== undefined || materialClass !== undefined) {
       updatePayload.class = normalizeClassSelection(classes ?? materialClass);
+    }
+
+    const rawUrl = (google_drive_url || drive_url || github_url || '').trim();
+    if (rawUrl) {
+      const driveInfo = extractGoogleDriveInfo(rawUrl);
+      if (!driveInfo) {
+        return res.status(400).json({
+          error: 'Please provide a valid Google Drive file link.'
+        });
+      }
+      if (driveInfo.error) {
+        return res.status(400).json({ error: driveInfo.error });
+      }
+      try {
+        await verifyDriveFileAccessible(rawUrl);
+      } catch (verifyErr) {
+        return res.status(verifyErr.statusCode || 400).json({ error: verifyErr.message });
+      }
+      updatePayload.github_url = rawUrl;
     }
 
     const { data, error } = await supabase
@@ -280,7 +402,10 @@ router.put('/:id', authenticateToken, authorizeRole(['admin']), async (req, res)
       return res.status(403).json({ error: 'Unauthorized to update this material' });
     }
 
-    res.json({ message: 'Material updated successfully', material: data[0] });
+    res.json({
+      message: 'Material updated successfully',
+      material: decorateMaterialForAdmin(data[0])
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -300,54 +425,6 @@ router.delete('/:id', authenticateToken, authorizeRole(['admin']), async (req, r
     }
 
     res.json({ message: 'Material deleted successfully' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Proxy / Render external material content (restricted to GitHub hosts)
-router.get('/render', async (req, res) => {
-  try {
-    const { url } = req.query;
-    if (!url) return res.status(400).json({ error: 'Missing url query param' });
-
-    const allowedHosts = ['github.com', 'raw.githubusercontent.com', 'gist.githubusercontent.com', 'githubusercontent.com'];
-    let parsed;
-    try {
-      parsed = new URL(url);
-    } catch (e) {
-      return res.status(400).json({ error: 'Invalid url' });
-    }
-
-    if (!allowedHosts.some(h => parsed.hostname.includes(h))) {
-      return res.status(400).json({ error: 'Unsupported host' });
-    }
-
-    // Convert normal GitHub blob URLs to raw.githubusercontent.com
-    let urlToFetch = url;
-    if (parsed.hostname.includes('github.com')) {
-      const parts = parsed.pathname.split('/');
-      const blobIndex = parts.indexOf('blob');
-      if (blobIndex !== -1) {
-        const user = parts[1];
-        const repo = parts[2];
-        const branch = parts[4];
-        const filePath = parts.slice(5).join('/');
-        urlToFetch = `https://raw.githubusercontent.com/${user}/${repo}/${branch}/${filePath}`;
-      }
-    }
-
-    // Use global fetch (Node 18+). Read as ArrayBuffer and stream to client.
-    const resp = await fetch(urlToFetch);
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => '');
-      return res.status(resp.status).send(text || 'Failed to fetch resource');
-    }
-
-    const contentType = resp.headers.get('content-type') || 'application/octet-stream';
-    const buffer = Buffer.from(await resp.arrayBuffer());
-    res.setHeader('content-type', contentType);
-    res.send(buffer);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

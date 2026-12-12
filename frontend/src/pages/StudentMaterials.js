@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { materialAPI, getApiUrl } from '../services/api';
+import { materialAPI } from '../services/api';
 import StudentLayout from '../layouts/StudentLayout';
 import PageHeader from '../components/layout/PageHeader';
 import GoBackButton from '../components/layout/GoBackButton';
+import MaterialViewerModal from '../components/MaterialViewerModal';
 import { 
   FileText, 
   Search, 
-  Download, 
+  Eye, 
   BookOpen,
   HelpCircle,
   FileCode,
@@ -23,6 +24,7 @@ const StudentMaterials = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState('all');
   const [selectedSubject, setSelectedSubject] = useState('All');
+  const [activeMaterial, setActiveMaterial] = useState(null);
 
   const subscribedList = JSON.parse(localStorage.getItem('subscribedSubjects') || '[]');
   const subjectOrder = {
@@ -308,16 +310,12 @@ const StudentMaterials = () => {
           className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
         >
           {filteredMaterials.map((material) => {
-            const API_BASE = getApiUrl();
-            const token = localStorage.getItem('token') || '';
-            const subs = localStorage.getItem('subscribedSubjects') || '[]';
-            const proxyUrl = `${API_BASE}/materials/render?id=${material.id}&token=${encodeURIComponent(token)}&subjects=${encodeURIComponent(subs)}`;
-
             return (
               <motion.div
                 key={material.id}
                 variants={cardVariants}
                 whileHover={{ y: -6, boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.05)' }}
+                onClick={() => setActiveMaterial(material)}
                 className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-saas p-6 pb-7 hover:border-slate-300 dark:hover:border-slate-700 transition-smooth flex flex-col justify-between h-[225px] group cursor-pointer"
               >
                 {/* Header section */}
@@ -350,24 +348,31 @@ const StudentMaterials = () => {
                   </div>
                 </div>
 
-                {/* Footer download button */}
+                {/* Footer view button (no download option) */}
                 <div className="pt-3 border-t border-slate-50 dark:border-slate-800 mt-2 shrink-0">
-                  {/* Real Download button */}
-                  <a
-                    href={proxyUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    download
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveMaterial(material);
+                    }}
                     className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs tracking-wide transition-smooth shadow-md shadow-indigo-600/10 shrink-0"
                   >
-                    <Download className="w-4 h-4 shrink-0" />
-                    Download
-                  </a>
+                    <Eye className="w-4 h-4 shrink-0" />
+                    View Material
+                  </button>
                 </div>
               </motion.div>
             );
           })}
         </motion.div>
+      )}
+
+      {activeMaterial && (
+        <MaterialViewerModal
+          material={activeMaterial}
+          onClose={() => setActiveMaterial(null)}
+        />
       )}
     </StudentLayout>
   );
