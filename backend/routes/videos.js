@@ -55,6 +55,36 @@ function normalizeSubject(subject) {
   return SUBJECT_MAP[subject.trim().toLowerCase()] || subject;
 }
 
+function isVideoPublic(video) {
+  return String(video?.visibility || '').trim().toLowerCase() === 'public';
+}
+
+function subjectsMatch(a, b) {
+  const aNorm = String(a || '').toLowerCase().trim();
+  const bNorm = String(b || '').toLowerCase().trim();
+  return (
+    aNorm === bNorm ||
+    ((aNorm === 'social' || aNorm === 'social studies') &&
+      (bNorm === 'social' || bNorm === 'social studies'))
+  );
+}
+
+/**
+ * Extracts a safe thumbnail URL from a video record without exposing the watch URL.
+ * @param {object} video
+ * @returns {string|null}
+ */
+function getSafeThumbnailUrl(video) {
+  if (video?.thumbnail_url) return video.thumbnail_url;
+  const rawUrl = String(video?.youtube_url || '').trim();
+  const videoIdMatch = rawUrl.match(
+    /(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{11})/i
+  );
+  const directId = /^[a-zA-Z0-9_-]{11}$/.test(rawUrl) ? rawUrl : null;
+  const videoId = directId || (videoIdMatch ? videoIdMatch[1] : null);
+  return videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : null;
+}
+
 /**
  * Strips YouTube playlist query parameters (`list`, `index`) from student-facing
  * video records while preserving an opaque `playlist_group_id` and `playlist_index`
@@ -100,6 +130,45 @@ function sanitizeVideoForStudent(video) {
       ? crypto.createHash('sha256').update(listId).digest('hex').slice(0, 16)
       : video.playlist_group_id || null,
     playlist_index: playlistIndex ?? video.playlist_index ?? null
+  };
+}
+
+/**
+ * Returns locked video metadata for unsubscribed students without leaking stream URLs.
+ * @param {object} video
+ * @returns {object}
+ */
+function redactLockedVideoForStudent(video) {
+  const sanitized = sanitizeVideoForStudent(video);
+  return {
+    id: sanitized.id,
+    title: sanitized.title,
+    description: sanitized.description,
+    video_type: sanitized.video_type,
+    subject: sanitized.subject,
+    class: sanitized.class,
+    duration_minutes: sanitized.duration_minutes,
+    thumbnail_url: getSafeThumbnailUrl(video),
+    playlist_group_id: sanitized.playlist_group_id || null,
+    playlist_index: sanitized.playlist_index ?? null,
+    is_published: sanitized.is_published,
+    visibility: video?.visibility || 'Premium Only',
+    is_premium: true,
+    is_locked: true,
+    youtube_url: null,
+    live_stream_url: null,
+    created_at: sanitized.created_at,
+    updated_at: sanitized.updated_at
+  };
+}
+
+function markUnlockedVideoForStudent(video) {
+  const sanitized = sanitizeVideoForStudent(video);
+  return {
+    ...sanitized,
+    visibility: video?.visibility || 'Premium Only',
+    is_premium: !isVideoPublic(video),
+    is_locked: false
   };
 }
 
@@ -323,27 +392,27 @@ router.get('/', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: error.message });
     }
 
-    // Filter by subscribed subjects and class if user is a student
+    // Return class-matching videos for students, marking unsubscribed premium videos as locked
     if (req.user && req.user.role === 'student') {
-      const { getSubscribedSubjects } = require('../utils/subscriptionHelper');
-      const subscribedSubjects = await getSubscribedSubjects(req.user.id, req.headers);
-      
-      const filtered = (data || []).filter(v => {
-        // Filter by class
-        if (!matchesStudentClass(v.class, req.user.class)) {
-          return false;
-        }
-        return subscribedSubjects.some(s => {
-          const sNorm = s.toLowerCase();
-          const vNorm = v.subject?.toLowerCase() || '';
-          return sNorm === vNorm || 
-            ((sNorm === 'social' || sNorm === 'social studies') && (vNorm === 'social' || vNorm === 'social studies'));
-        });
+      const { getPaidSubscribedSubjects } = require('../utils/subscriptionHelper');
+      const subscribedSubjects = await getPaidSubscribedSubjects(req.user.id);
+
+      const classFiltered = (data || []).filter((v) =>
+        matchesStudentClass(v.class, req.user.class)
+      );
+
+      const result = classFiltered.map((v) => {
+        const hasAccess =
+          isVideoPublic(v) || subscribedSubjects.some((s) => subjectsMatch(s, v.subject));
+        return hasAccess
+          ? markUnlockedVideoForStudent(v)
+          : redactLockedVideoForStudent(v);
       });
-      return res.json(filtered.map(sanitizeVideoForStudent));
+
+      return res.json(result);
     }
 
-    res.json(req.user && req.user.role === 'student' ? sanitizeVideoForStudent(data) : data);
+    res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -386,14 +455,21 @@ router.get('/:id', authenticateToken, async (req, res) => {
 
     // Security guard for students
     if (req.user && req.user.role === 'student') {
-      const { isSubscribedToSubject } = require('../utils/subscriptionHelper');
-      const isSubscribed = await isSubscribedToSubject(req.user.id, data.subject, req.headers);
-      if (!isSubscribed) {
-        return res.status(403).json({ error: 'Access denied. You are not subscribed to this subject.' });
+      if (!isVideoPublic(data)) {
+        const { isSubscribedToSubject } = require('../utils/subscriptionHelper');
+        const isSubscribed = await isSubscribedToSubject(req.user.id, data.subject, req.headers);
+        if (!isSubscribed) {
+          return res.status(403).json({
+            error: 'Subscribe to watch this video',
+            code: 'SUBSCRIPTION_REQUIRED',
+            video: redactLockedVideoForStudent(data)
+          });
+        }
       }
+      return res.json(markUnlockedVideoForStudent(data));
     }
 
-    res.json(req.user && req.user.role === 'student' ? sanitizeVideoForStudent(data) : data);
+    res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

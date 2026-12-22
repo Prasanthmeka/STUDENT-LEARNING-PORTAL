@@ -10,9 +10,23 @@ import {
   Clock, 
   HelpCircle,
   Award,
-  Lock
+  Lock,
+  Crown
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import SubscriptionPaywallModal from '../components/subscription/SubscriptionPaywallModal';
+
+const ALL_SUBJECTS = ['Telugu', 'Hindi', 'English', 'Maths', 'Physics', 'Chemistry', 'Biology', 'Social'];
+
+const subjectsMatch = (a, b) => {
+  const aNorm = (a || '').toLowerCase().trim();
+  const bNorm = (b || '').toLowerCase().trim();
+  return (
+    aNorm === bNorm ||
+    ((aNorm === 'social' || aNorm === 'social studies') &&
+      (bNorm === 'social' || bNorm === 'social studies'))
+  );
+};
 
 const QuizzesPage = () => {
   const navigate = useNavigate();
@@ -25,33 +39,32 @@ const QuizzesPage = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState('all');
   const [selectedSubject, setSelectedSubject] = useState('All');
+  const [paywallQuiz, setPaywallQuiz] = useState(null);
 
-  const activePlan = localStorage.getItem('activePlan') || 'Free Trial';
-  const isFreeTrial = activePlan === 'Free Trial' || activePlan === 'free';
-  const subscribedList = JSON.parse(localStorage.getItem('subscribedSubjects') || '[]');
+  const [activePlan, setActivePlan] = useState(() => localStorage.getItem('activePlan') || 'Free Trial');
+  const [subscribedList, setSubscribedList] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('subscribedSubjects') || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const isFreeTrial = activePlan === 'Free Trial' || activePlan === 'free' || activePlan === 'Expired';
   const isPaidSubscriber = loginType === 'quiz' || (!isFreeTrial && subscribedList.length > 0);
 
-  const subjectOrder = {
-    'telugu': 1,
-    'hindi': 2,
-    'english': 3,
-    'maths': 4,
-    'physics': 5,
-    'chemistry': 6,
-    'biology': 7,
-    'social': 8,
-    'social studies': 8
+  const isSubjectSubscribed = (subject) =>
+    loginType === 'quiz' || (isPaidSubscriber && subscribedList.some((s) => subjectsMatch(s, subject)));
+
+  const isQuizLocked = (quiz) => {
+    if (loginType === 'quiz') return false;
+    if (typeof quiz?.is_locked === 'boolean') return quiz.is_locked;
+    if (String(quiz?.visibility || '').trim().toLowerCase() === 'public') return false;
+    return !isSubjectSubscribed(quiz?.subject);
   };
-  const sortedSubscribedList = [...subscribedList].sort((a, b) => {
-    const aOrder = subjectOrder[a.toLowerCase().trim()] || 99;
-    const bOrder = subjectOrder[b.toLowerCase().trim()] || 99;
-    return aOrder - bOrder;
-  });
+
   const subjects = loginType === 'quiz'
-    ? ['All', ...new Set(quizzes.map(q => q.subject).filter(Boolean))]
-    : (!isPaidSubscriber || sortedSubscribedList.length === 0
-        ? ['All']
-        : ['All', ...sortedSubscribedList]);
+    ? ['All', ...new Set(quizzes.map((q) => q.subject).filter(Boolean))]
+    : ['All', ...ALL_SUBJECTS];
 
   useEffect(() => {
     fetchQuizzes();
@@ -60,20 +73,12 @@ const QuizzesPage = () => {
   const fetchQuizzes = async () => {
     try {
       setLoading(true);
-
-      // Free Trial students cannot view mock tests
-      if (loginType !== 'quiz' && !isPaidSubscriber) {
-        setQuizzes([]);
-        setFilteredQuizzes([]);
-        return;
-      }
-
       const response = await quizAPI.getQuizzes();
-      
-      // Restrict to authorized 8 subjects & check subscription list
+
+      // Keep all published quizzes in the 8 standard subjects (locked ones show paywall on click)
       const allowed = ['TELUGU', 'HINDI', 'ENGLISH', 'SOCIAL', 'PHYSICS', 'CHEMISTRY', 'MATHS', 'BIOLOGY', 'SOCIAL STUDIES'];
-      
-      const filteredRaw = (response.data || []).filter(q => {
+
+      const filteredRaw = (response.data || []).filter((q) => {
         if (loginType === 'quiz') {
           return q.is_competitive;
         }
@@ -81,52 +86,64 @@ const QuizzesPage = () => {
         if (q.is_competitive) {
           return false;
         }
-        if (!isPaidSubscriber || subscribedList.length === 0) {
-          return false;
-        }
-        return allowed.includes(q.subject?.toUpperCase()) &&
-          subscribedList.some(s => {
-            const sNorm = s.toLowerCase();
-            const qNorm = q.subject?.toLowerCase() || '';
-            return sNorm === qNorm || 
-              ((sNorm === 'social' || sNorm === 'social studies') && (qNorm === 'social' || qNorm === 'social studies'));
-          });
+        return allowed.includes(q.subject?.toUpperCase());
       });
-      
+
       setQuizzes(filteredRaw);
-      setFilteredQuizzes(filteredRaw);
+      applyFilters(selectedFilter, selectedSubject, searchQuery, filteredRaw);
+      return filteredRaw;
     } catch (error) {
       console.error('Failed to fetch quizzes:', error);
+      return [];
     } finally {
       setLoading(false);
     }
   };
 
-  const applyFilters = (status, subject, query) => {
-    let filtered = quizzes;
+  const applyFilters = (status, subject, query, sourceList = quizzes) => {
+    let filtered = sourceList;
 
     // Filter by status/duration type
     if (status === 'short') {
-      filtered = quizzes.filter(q => q.time_limit_minutes <= 15);
+      filtered = filtered.filter((q) => q.time_limit_minutes <= 15);
     } else if (status === 'long') {
-      filtered = quizzes.filter(q => q.time_limit_minutes > 15);
+      filtered = filtered.filter((q) => q.time_limit_minutes > 15);
     }
 
     // Filter by subject
     if (subject !== 'All') {
-      filtered = filtered.filter(q => q.subject === subject);
+      filtered = filtered.filter((q) => subjectsMatch(q.subject, subject));
     }
 
     // Filter by search query
     if (query.trim() !== '') {
       const q = query.toLowerCase();
-      filtered = filtered.filter(quiz => 
-        quiz.title.toLowerCase().includes(q) || 
-        (quiz.description && quiz.description.toLowerCase().includes(q))
+      filtered = filtered.filter(
+        (quiz) =>
+          quiz.title.toLowerCase().includes(q) ||
+          (quiz.description && quiz.description.toLowerCase().includes(q))
       );
     }
 
     setFilteredQuizzes(filtered);
+  };
+
+  const handleOpenQuiz = (quiz) => {
+    if (isQuizLocked(quiz)) {
+      setPaywallQuiz(quiz);
+      return;
+    }
+    navigate(`/student/quiz/${quiz.id}`);
+  };
+
+  const handleSubscribedSuccess = async ({ activePlan: nextPlan, subscribedSubjects: nextSubjects, item }) => {
+    if (nextPlan) setActivePlan(nextPlan);
+    if (Array.isArray(nextSubjects)) setSubscribedList(nextSubjects);
+    setPaywallQuiz(null);
+    await fetchQuizzes();
+    if (item?.id) {
+      navigate(`/student/quiz/${item.id}`);
+    }
   };
 
   const handleSearch = (e) => {
@@ -261,15 +278,19 @@ const QuizzesPage = () => {
         <div className="space-y-1.5">
           <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-2 px-1">Filter by subject</span>
           <div className="flex flex-wrap gap-2 py-1 max-h-[85px] overflow-y-auto">
-            {subjects.map((sub) => (
-              <button
-                key={sub}
-                onClick={() => handleSubjectChange(sub)}
-                className={`py-2 px-4 rounded-full text-xs font-bold border transition-smooth shadow-sm tracking-wide ${getSubjectColor(sub)}`}
-              >
-                {sub === 'Social' ? 'Social Studies' : sub}
-              </button>
-            ))}
+            {subjects.map((sub) => {
+              const locked = loginType !== 'quiz' && sub !== 'All' && !isSubjectSubscribed(sub);
+              return (
+                <button
+                  key={sub}
+                  onClick={() => handleSubjectChange(sub)}
+                  className={`inline-flex items-center gap-1.5 py-2 px-4 rounded-full text-xs font-bold border transition-smooth shadow-sm tracking-wide ${getSubjectColor(sub)}`}
+                >
+                  {locked && <Lock className="w-3 h-3 opacity-70" />}
+                  {sub === 'Social' ? 'Social Studies' : sub}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
@@ -328,33 +349,45 @@ const QuizzesPage = () => {
           animate="show"
           className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"
         >
-          {filteredQuizzes.map((quiz) => (
+          {filteredQuizzes.map((quiz) => {
+            const locked = isQuizLocked(quiz);
+            return (
             <motion.div
               key={quiz.id}
               variants={cardVariants}
               whileHover={{ y: -6, boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.05)' }}
-              className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-saas p-6 hover:border-slate-300 dark:hover:border-slate-700 transition-smooth flex flex-col justify-between h-[230px] group cursor-pointer"
-              onClick={() => navigate(`/student/quiz/${quiz.id}`)}
+              className={`bg-white dark:bg-slate-900 rounded-3xl border shadow-saas p-6 transition-smooth flex flex-col justify-between h-[235px] group cursor-pointer ${
+                locked
+                  ? 'border-amber-200/80 dark:border-amber-900/50 hover:border-amber-400'
+                  : 'border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+              }`}
+              onClick={() => handleOpenQuiz(quiz)}
             >
               <div className="space-y-3">
                 {/* Subject badge and question counts */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[9px] font-extrabold uppercase tracking-wider bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/50 text-indigo-500 dark:text-indigo-400 px-2 py-0.5 rounded-md">
                       {quiz.subject === 'Social' ? 'Social Studies' : quiz.subject}
                     </span>
+                    {locked && (
+                      <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-[#101214] text-[#44EDE0] px-2 py-0.5 rounded-md border border-[#44EDE0]/40">
+                        <Crown className="w-2.5 h-2.5 fill-[#44EDE0]" />
+                        Premium
+                      </span>
+                    )}
                     {quiz.is_competitive && (
                       <span className="text-[9px] font-black uppercase tracking-wider bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/50 text-amber-600 dark:text-amber-400 px-2 py-0.5 rounded-md shadow-sm">
                         🏆 Competitive
                       </span>
                     )}
-                    {quiz.attempt && (
+                    {!locked && quiz.attempt && (
                       <span className="inline-flex items-center gap-0.5 text-[9.5px] font-black uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900/50 text-emerald-600 dark:text-emerald-450 px-2 py-0.5 rounded-md shadow-sm">
                         ✓ Completed
                       </span>
                     )}
                   </div>
-                  <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500">
+                  <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 shrink-0">
                     {quiz.total_questions || 5} Questions
                   </span>
                 </div>
@@ -369,8 +402,8 @@ const QuizzesPage = () => {
                 </div>
               </div>
 
-              {/* Bottom specs and Start button */}
-              <div className="flex items-center justify-between border-t border-slate-50 dark:border-slate-800 pt-4 mt-2">
+              {/* Bottom specs and Start / Unlock button */}
+              <div className="flex items-center justify-between border-t border-slate-50 dark:border-slate-800 pt-4 mt-2 gap-2">
                 <div className="flex items-center gap-3 text-[10px] font-black text-slate-500 dark:text-slate-500 uppercase tracking-wide">
                   <span className="flex items-center gap-1">
                     <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
@@ -382,26 +415,49 @@ const QuizzesPage = () => {
                   </span>
                 </div>
 
-                {quiz.attempt ? (
+                {locked ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenQuiz(quiz);
+                    }}
+                    className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl bg-[#101214] hover:bg-[#1B1F24] text-[#44EDE0] border border-[#44EDE0]/30 font-bold text-xs tracking-wide transition-smooth shrink-0"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    Unlock Quiz
+                  </button>
+                ) : quiz.attempt ? (
                   <a 
                     href={`/student/quiz/${quiz.id}`}
-                    className="py-2 px-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 group-hover:bg-emerald-600 group-hover:text-white text-emerald-600 dark:text-emerald-400 font-bold text-xs tracking-wide transition-smooth"
+                    onClick={(e) => e.stopPropagation()}
+                    className="py-2 px-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 group-hover:bg-emerald-600 group-hover:text-white text-emerald-600 dark:text-emerald-400 font-bold text-xs tracking-wide transition-smooth shrink-0"
                   >
                     View Results
                   </a>
                 ) : (
                   <a 
                     href={`/student/quiz/${quiz.id}`}
-                    className="py-2 px-4 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 group-hover:bg-indigo-600 group-hover:text-white text-indigo-600 dark:text-indigo-400 font-bold text-xs tracking-wide transition-smooth"
+                    onClick={(e) => e.stopPropagation()}
+                    className="py-2 px-4 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 group-hover:bg-indigo-600 group-hover:text-white text-indigo-600 dark:text-indigo-400 font-bold text-xs tracking-wide transition-smooth shrink-0"
                   >
                     Start Quiz
                   </a>
                 )}
               </div>
             </motion.div>
-          ))}
+            );
+          })}
         </motion.div>
       )}
+
+      <SubscriptionPaywallModal
+        isOpen={Boolean(paywallQuiz)}
+        onClose={() => setPaywallQuiz(null)}
+        item={paywallQuiz}
+        itemType="quiz"
+        onSubscribed={handleSubscribedSuccess}
+      />
     </StudentLayout>
   );
 };

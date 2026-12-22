@@ -12,7 +12,8 @@ import {
   ListVideo,
   ChevronLeft,
   ChevronRight,
-  Play
+  Play,
+  Lock
 } from 'lucide-react';
 import {
   getYoutubeId,
@@ -20,6 +21,7 @@ import {
   getYoutubeThumbnail
 } from '../utils/youtubeHelper';
 import CustomYouTubePlayer from '../components/video/CustomYouTubePlayer';
+import SubscriptionPaywallModal from '../components/subscription/SubscriptionPaywallModal';
 
 const VideoPlayer = () => {
   const { id } = useParams();
@@ -35,12 +37,17 @@ const VideoPlayer = () => {
   const [sidebarTab, setSidebarTab] = useState('notes'); // 'playlist' | 'notes'
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [lockedVideo, setLockedVideo] = useState(null);
+  const [paywallTargetVideo, setPaywallTargetVideo] = useState(null);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [notes, setNotes] = useState('');
 
   useEffect(() => {
     const fetchVideo = async () => {
       try {
         setLoading(true);
+        setError(null);
+        setLockedVideo(null);
         const response = await videoAPI.getVideo(id);
         const currentVideo = response.data;
         setVideo(currentVideo);
@@ -84,14 +91,22 @@ const VideoPlayer = () => {
           setSidebarTab('notes');
         }
       } catch (err) {
-        setError('Failed to load video');
+        if (
+          err.response?.status === 403 &&
+          err.response?.data?.code === 'SUBSCRIPTION_REQUIRED'
+        ) {
+          setLockedVideo(err.response.data.video || { id, title: 'Premium Video Lecture' });
+          setVideo(null);
+        } else {
+          setError('Failed to load video');
+        }
         console.error(err);
       } finally {
         setLoading(false);
       }
     };
     fetchVideo();
-  }, [id, isAdmin]);
+  }, [id, isAdmin, refreshTick]);
 
   const renderWithLayout = (content) => {
     if (isAdmin) {
@@ -114,6 +129,11 @@ const VideoPlayer = () => {
     : location.state?.backTo || '/student/videos';
 
   const navigateToVideo = (targetId) => {
+    const targetItem = playlistVideos.find((item) => item.id === targetId);
+    if (!isAdmin && targetItem?.is_locked) {
+      setPaywallTargetVideo(targetItem);
+      return;
+    }
     const targetPath = isAdmin ? `/admin/videos/${targetId}` : `/student/videos/${targetId}`;
     navigate(targetPath, location.state ? { state: location.state } : undefined);
   };
@@ -121,6 +141,26 @@ const VideoPlayer = () => {
   if (loading) {
     return renderWithLayout(
       <div className="h-[500px] rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-saas skeleton-pulse" />
+    );
+  }
+
+  if (lockedVideo) {
+    return renderWithLayout(
+      <>
+        <GoBackButton to={backPath} replace={true} />
+        <div className="flex flex-col items-center justify-center py-4 sm:py-8">
+          <SubscriptionPaywallModal
+            inline
+            isOpen
+            video={lockedVideo}
+            onClose={() => navigate(backPath)}
+            onSubscribed={() => {
+              setLockedVideo(null);
+              setRefreshTick((n) => n + 1);
+            }}
+          />
+        </div>
+      </>
     );
   }
 
@@ -322,7 +362,13 @@ const VideoPlayer = () => {
                       }`}
                     >
                       <span className="text-[11px] font-black text-slate-400 w-5 text-center shrink-0">
-                        {isActive ? <Play className="w-3.5 h-3.5 text-indigo-600 fill-indigo-600 mx-auto" /> : (item.playlistIndex || idx + 1)}
+                        {isActive ? (
+                          <Play className="w-3.5 h-3.5 text-indigo-600 fill-indigo-600 mx-auto" />
+                        ) : !isAdmin && item.is_locked ? (
+                          <Lock className="w-3.5 h-3.5 text-amber-500 mx-auto" />
+                        ) : (
+                          item.playlistIndex || idx + 1
+                        )}
                       </span>
                       <img
                         src={getYoutubeThumbnail(item)}
@@ -373,6 +419,19 @@ const VideoPlayer = () => {
           </div>
         </div>
       </div>
+
+      <SubscriptionPaywallModal
+        isOpen={Boolean(paywallTargetVideo)}
+        onClose={() => setPaywallTargetVideo(null)}
+        video={paywallTargetVideo}
+        onSubscribed={({ video: unlocked }) => {
+          setPaywallTargetVideo(null);
+          if (unlocked?.id) {
+            navigate(`/student/videos/${unlocked.id}`, location.state ? { state: location.state } : undefined);
+          }
+          setRefreshTick((n) => n + 1);
+        }}
+      />
     </>
   );
 };
