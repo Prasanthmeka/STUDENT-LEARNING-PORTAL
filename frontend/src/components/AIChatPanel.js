@@ -15,7 +15,10 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
   const [selectedLanguage, setSelectedLanguage] = useState('English');
   const [selectedSubject, setSelectedSubject] = useState('General / Anything');
   
+  const [viewportStyle, setViewportStyle] = useState(null);
+
   const messagesEndRef = useRef(null);
+  const inputRef = useRef(null);
 
   // Set up initial greeting
   useEffect(() => {
@@ -150,6 +153,68 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
     return () => window.removeEventListener('open-ai-chat', handleGlobalOpen);
   }, [selectedLanguage]);
 
+  // Keep chat drawer synced to visual viewport on mobile browsers
+  // (prevents browser toolbars and on-screen keyboards from hiding the input box)
+  useEffect(() => {
+    if (!isOpen) {
+      setViewportStyle(null);
+      return;
+    }
+
+    const isMobile = () =>
+      window.innerWidth <= 768 ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+
+    const prevBodyOverflow = document.body.style.overflow;
+    if (isMobile()) {
+      document.body.style.overflow = 'hidden';
+    }
+
+    const vv = window.visualViewport;
+    if (!vv) {
+      return () => {
+        document.body.style.overflow = prevBodyOverflow;
+      };
+    }
+
+    const updateViewport = () => {
+      if (isMobile() || vv.height < window.innerHeight) {
+        const nextTop = Math.max(0, Math.round(vv.offsetTop));
+        const nextHeight = Math.round(vv.height);
+        setViewportStyle((prev) => {
+          if (prev && prev.top === `${nextTop}px` && prev.height === `${nextHeight}px`) {
+            return prev;
+          }
+          return {
+            top: `${nextTop}px`,
+            height: `${nextHeight}px`,
+            bottom: 'auto',
+          };
+        });
+        if (document.activeElement === inputRef.current) {
+          requestAnimationFrame(() => {
+            messagesEndRef.current?.scrollIntoView({ block: 'end' });
+          });
+        }
+      } else {
+        setViewportStyle(null);
+      }
+    };
+
+    updateViewport();
+    vv.addEventListener('resize', updateViewport);
+    vv.addEventListener('scroll', updateViewport);
+    window.addEventListener('resize', updateViewport);
+
+    return () => {
+      vv.removeEventListener('resize', updateViewport);
+      vv.removeEventListener('scroll', updateViewport);
+      window.removeEventListener('resize', updateViewport);
+      document.body.style.overflow = prevBodyOverflow;
+      setViewportStyle(null);
+    };
+  }, [isOpen]);
+
   // Scroll to bottom on new messages
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -240,7 +305,13 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
   return (
     <>
       <div className="ai-chat-backdrop" onClick={onClose}></div>
-      <div className="ai-chat-drawer" style={{ transform: isOpen ? 'translateX(0)' : 'translateX(100%)' }}>
+      <div
+        className="ai-chat-drawer"
+        style={{
+          transform: isOpen ? 'translateX(0)' : 'translateX(100%)',
+          ...viewportStyle
+        }}
+      >
         
         {/* Drawer Header */}
         <div className="ai-chat-header">
@@ -349,11 +420,18 @@ export default function AIChatPanel({ isOpen, onClose, initialData }) {
             className="ai-chat-input-wrapper"
           >
             <input
+              ref={inputRef}
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onFocus={() => {
+                setTimeout(() => {
+                  messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                }, 300);
+              }}
               placeholder={selectedSubject === 'General / Anything' ? 'Ask me any question...' : `Ask anything about ${selectedSubject}...`}
               className="ai-chat-input"
+              enterKeyHint="send"
               disabled={loading}
             />
             <button 
