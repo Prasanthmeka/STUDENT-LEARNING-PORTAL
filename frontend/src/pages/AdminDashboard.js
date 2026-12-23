@@ -88,6 +88,18 @@ const sortSubjects = (subjects = []) => {
   });
 };
 
+const MOBILE_SUBJECT_LABELS = {
+  'TELUGU': 'T',
+  'HINDI': 'H',
+  'ENGLISH': 'E',
+  'MATHS': 'M',
+  'PHYSICS': 'P',
+  'CHEMISTRY': 'C',
+  'BIOLOGY': 'B',
+  'SOCIAL': 'S',
+  'SOCIAL STUDIES': 'S'
+};
+
 const AdminDashboard = () => {
   // Core filter states (Dashboard table remains static from sidebar subject clicks)
   const [searchQuery, setSearchQuery] = useState('');
@@ -102,6 +114,19 @@ const AdminDashboard = () => {
   const [sortOrder, setSortOrder] = useState('asc');
   const [currentPage, setCurrentPage] = useState(1);
   const rowsPerPage = 5;
+
+  // Track mobile viewport (< 640px, matching Tailwind's sm breakpoint)
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
+
+  useEffect(() => {
+    const handleResize = () => {
+      setIsMobile(window.innerWidth < 640);
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   // Analytics API data loading
   const [data, setData] = useState(defaultDummyData);
@@ -682,9 +707,15 @@ const AdminDashboard = () => {
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" className="dark:stroke-slate-800" />
                   <XAxis 
                     dataKey="subject" 
-                    tick={{ fill: '#94a3b8', fontSize: 9, fontWeight: '700' }} 
+                    tick={{ fill: '#94a3b8', fontSize: isMobile ? 10 : 9, fontWeight: '700' }} 
                     axisLine={false}
                     tickLine={false}
+                    interval={isMobile ? 0 : 'preserveEnd'}
+                    tickFormatter={(value) =>
+                      isMobile
+                        ? MOBILE_SUBJECT_LABELS[(value || '').toUpperCase().trim()] || value
+                        : value
+                    }
                   />
                   <YAxis 
                     tick={{ fill: '#94a3b8', fontSize: 9, fontWeight: '700' }}
