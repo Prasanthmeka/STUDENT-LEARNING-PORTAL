@@ -5,6 +5,7 @@ import StudentLayout from '../layouts/StudentLayout';
 import PageHeader from '../components/layout/PageHeader';
 import GoBackButton from '../components/layout/GoBackButton';
 import RichQuizContent from '../components/RichQuizContent';
+import SubscriptionPaywallModal from '../components/subscription/SubscriptionPaywallModal';
 import {
   Clock,
   ArrowLeft,
@@ -44,6 +45,8 @@ const QuizPage = () => {
   // Core States
   const [quiz, setQuiz] = useState(null);
   const [error, setError] = useState(null);
+  const [lockedQuiz, setLockedQuiz] = useState(null);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
   const [answers, setAnswers] = useState({});
   const [loading, setLoading] = useState(true);
@@ -94,6 +97,9 @@ const QuizPage = () => {
   useEffect(() => {
     const fetchQuiz = async () => {
       try {
+        setLoading(true);
+        setError(null);
+        setLockedQuiz(null);
         // Check if student already attempted
         try {
           const attemptResponse = await quizAPI.getMyAttempts(id);
@@ -136,14 +142,22 @@ const QuizPage = () => {
         }
       } catch (error) {
         console.error('Failed to fetch quiz:', error);
-        setError(error.response?.data?.error || 'Subscription required. Mock tests are exclusive to subscribed students.');
+        if (
+          error.response?.status === 403 &&
+          error.response?.data?.code === 'SUBSCRIPTION_REQUIRED'
+        ) {
+          setLockedQuiz(error.response.data.quiz || { id, title: 'Premium Mock Quiz' });
+          setQuiz(null);
+        } else {
+          setError(error.response?.data?.error || 'Subscription required. Mock tests are exclusive to subscribed students.');
+        }
       } finally {
         setLoading(false);
       }
     };
 
     fetchQuiz();
-  }, [id, loginType]);
+  }, [id, loginType, refreshTick]);
 
   // Countdown timer thread
   useEffect(() => {
@@ -178,6 +192,30 @@ const QuizPage = () => {
     return (
       <StudentLayout>
         <div className="h-[500px] rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-saas skeleton-pulse" />
+      </StudentLayout>
+    );
+  }
+
+  // ----------------------------------------------------
+  // RENDER COMPONENT: SUBSCRIPTION PAYWALL STATE
+  // ----------------------------------------------------
+  if (lockedQuiz) {
+    return (
+      <StudentLayout>
+        {loginType !== 'quiz' && <GoBackButton to={backPath} replace={true} />}
+        <div className="flex flex-col items-center justify-center py-4 sm:py-8">
+          <SubscriptionPaywallModal
+            inline
+            isOpen
+            item={lockedQuiz}
+            itemType="quiz"
+            onClose={() => navigate(backPath)}
+            onSubscribed={() => {
+              setLockedQuiz(null);
+              setRefreshTick((n) => n + 1);
+            }}
+          />
+        </div>
       </StudentLayout>
     );
   }

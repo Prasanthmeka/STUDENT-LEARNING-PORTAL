@@ -77,8 +77,12 @@
   position: fixed;
   top: 0;
   right: 0;
+  bottom: 0;
   width: 440px;
+  max-width: 100%;
   height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
   z-index: 1050;
   background: rgba(15, 12, 38, 0.75);
   backdrop-filter: blur(25px);
@@ -88,6 +92,8 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
   font-family: 'Inter', 'Outfit', sans-serif;
   color: #f3f4f6;
   transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
@@ -96,13 +102,15 @@
 @media (max-width: 480px) {
   .ai-chat-drawer {
     width: 100%;
+    border-left: none;
   }
 }
 
 /* Drawer Header */
 .ai-chat-header {
+  flex-shrink: 0;
   background: linear-gradient(135deg, rgba(88, 28, 135, 0.9) 0%, rgba(30, 58, 138, 0.9) 100%);
-  padding: 20px 24px;
+  padding: calc(20px + env(safe-area-inset-top, 0px)) 24px 20px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -172,6 +180,7 @@
 
 /* Control Row - Language & Subject */
 .ai-chat-controls {
+  flex-shrink: 0;
   padding: 12px 20px;
   background: rgba(255, 255, 255, 0.03);
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
@@ -215,8 +224,11 @@
 /* Chat Messages Area */
 .ai-chat-messages {
   flex: 1;
+  min-height: 0;
   padding: 20px;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -366,14 +378,18 @@
 
 /* Chat Input Footer */
 .ai-chat-footer {
-  padding: 16px 20px 24px 20px;
-  background: rgba(15, 12, 38, 0.9);
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  flex-shrink: 0;
+  padding: 14px 20px calc(18px + env(safe-area-inset-bottom, 0px)) 20px;
+  background: rgba(15, 12, 38, 0.95);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .ai-chat-input-wrapper {
   display: flex;
   gap: 10px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 24px;
@@ -390,11 +406,14 @@
 
 .ai-chat-input {
   flex: 1;
+  min-width: 0;
+  width: 100%;
   background: transparent;
   border: none;
   outline: none;
   color: #fff;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 1.4;
   padding: 6px 0;
 }
 
@@ -403,6 +422,7 @@
 }
 
 .ai-chat-send-btn {
+  flex-shrink: 0;
   background: linear-gradient(135deg, #9333ea 0%, #3b82f6 100%);
   border: none;
   color: #fff;
@@ -432,15 +452,62 @@
 /* Backdrop Overlay */
 .ai-chat-backdrop {
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   background: rgba(0, 0, 0, 0.5);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   z-index: 1040;
+  touch-action: none;
   transition: opacity 0.3s;
+}
+
+/* Mobile & Keyboard Visibility Fixes */
+@media (max-width: 768px) {
+  /* 16px prevents iOS Safari auto-zoom on input focus */
+  .ai-chat-input {
+    font-size: 16px;
+  }
+
+  .ai-chat-header {
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px 16px;
+  }
+
+  .ai-chat-header-mascot {
+    width: 38px;
+    height: 38px;
+  }
+
+  .ai-chat-header-title {
+    font-size: 16px;
+  }
+
+  .ai-chat-controls {
+    padding: 8px 16px;
+  }
+
+  .ai-chat-messages {
+    padding: 14px 16px;
+  }
+
+  .ai-chat-footer {
+    padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px)) 14px;
+  }
+}
+
+@media (max-height: 500px) {
+  .ai-chat-header {
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px 16px;
+  }
+
+  .ai-chat-controls {
+    padding: 6px 16px;
+  }
+
+  .ai-chat-footer {
+    padding: 8px 14px calc(8px + env(safe-area-inset-bottom, 0px)) 14px;
+  }
 }
 
 /* Glassmorphic Recommendation Widget Styling (StudentDashboard) */

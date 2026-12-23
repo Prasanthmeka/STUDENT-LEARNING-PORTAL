@@ -11,9 +11,24 @@ import {
   BookOpen,
   HelpCircle,
   FileCode,
-  Files
+  Files,
+  Lock,
+  Crown
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import SubscriptionPaywallModal from '../components/subscription/SubscriptionPaywallModal';
+
+const ALL_SUBJECTS = ['Telugu', 'Hindi', 'English', 'Maths', 'Physics', 'Chemistry', 'Biology', 'Social'];
+
+const subjectsMatch = (a, b) => {
+  const aNorm = (a || '').toLowerCase().trim();
+  const bNorm = (b || '').toLowerCase().trim();
+  return (
+    aNorm === bNorm ||
+    ((aNorm === 'social' || aNorm === 'social studies') &&
+      (bNorm === 'social' || bNorm === 'social studies'))
+  );
+};
 
 const StudentMaterials = () => {
 
@@ -25,25 +40,25 @@ const StudentMaterials = () => {
   const [selectedFilter, setSelectedFilter] = useState('all');
   const [selectedSubject, setSelectedSubject] = useState('All');
   const [activeMaterial, setActiveMaterial] = useState(null);
-
-  const subscribedList = JSON.parse(localStorage.getItem('subscribedSubjects') || '[]');
-  const subjectOrder = {
-    'telugu': 1,
-    'hindi': 2,
-    'english': 3,
-    'maths': 4,
-    'physics': 5,
-    'chemistry': 6,
-    'biology': 7,
-    'social': 8,
-    'social studies': 8
-  };
-  const sortedSubscribedList = [...subscribedList].sort((a, b) => {
-    const aOrder = subjectOrder[a.toLowerCase().trim()] || 99;
-    const bOrder = subjectOrder[b.toLowerCase().trim()] || 99;
-    return aOrder - bOrder;
+  const [paywallMaterial, setPaywallMaterial] = useState(null);
+  const [subscribedList, setSubscribedList] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('subscribedSubjects') || '[]');
+    } catch {
+      return [];
+    }
   });
-  const subjects = ['All', ...sortedSubscribedList];
+
+  const isSubjectSubscribed = (subject) =>
+    subscribedList.some((s) => subjectsMatch(s, subject));
+
+  const isMaterialLocked = (material) => {
+    if (typeof material?.is_locked === 'boolean') return material.is_locked;
+    if (String(material?.visibility || '').trim().toLowerCase() === 'public') return false;
+    return !isSubjectSubscribed(material?.subject);
+  };
+
+  const subjects = ['All', ...ALL_SUBJECTS];
 
   useEffect(() => {
     fetchMaterials();
@@ -53,54 +68,72 @@ const StudentMaterials = () => {
     try {
       setLoading(true);
       const response = await materialAPI.getMaterials();
-      
-      // Restrict to authorized 8 subjects & check subscription
+
+      // Keep all published materials in the 8 standard subjects (locked ones show paywall on click)
       const allowed = ['TELUGU', 'HINDI', 'ENGLISH', 'SOCIAL', 'PHYSICS', 'CHEMISTRY', 'MATHS', 'BIOLOGY', 'SOCIAL STUDIES'];
-      const subscribed = JSON.parse(localStorage.getItem('subscribedSubjects') || '[]');
-      
-      const filteredRaw = (response.data || []).filter(m => 
-        allowed.includes(m.subject?.toUpperCase()) &&
-        subscribed.some(s => {
-          const sNorm = s.toLowerCase();
-          const mNorm = m.subject?.toLowerCase() || '';
-          return sNorm === mNorm || 
-            ((sNorm === 'social' || sNorm === 'social studies') && (mNorm === 'social' || mNorm === 'social studies'));
-        })
+
+      const filteredRaw = (response.data || []).filter((m) =>
+        allowed.includes(m.subject?.toUpperCase())
       );
-      
+
       setMaterials(filteredRaw);
-      setFilteredMaterials(filteredRaw);
+      applyFilters(selectedFilter, selectedSubject, searchQuery, filteredRaw);
+      return filteredRaw;
     } catch (error) {
       console.error('Failed to fetch materials:', error);
+      return [];
     } finally {
       setLoading(false);
     }
   };
 
-  const applyFilters = (type, subject, query) => {
-    let filtered = materials;
+  const applyFilters = (type, subject, query, sourceList = materials) => {
+    let filtered = sourceList;
 
     // Filter by type
     if (type !== 'all') {
-      filtered = filtered.filter(m => m.file_type === type);
+      filtered = filtered.filter((m) => m.file_type === type);
     }
 
     // Filter by subject
     if (subject !== 'All') {
-      filtered = filtered.filter(m => m.subject === subject);
+      filtered = filtered.filter((m) => subjectsMatch(m.subject, subject));
     }
 
     // Filter by search query
     if (query.trim() !== '') {
       const q = query.toLowerCase();
-      filtered = filtered.filter(m => 
-        m.title.toLowerCase().includes(q) || 
-        (m.description && m.description.toLowerCase().includes(q)) ||
-        m.file_name.toLowerCase().includes(q)
+      filtered = filtered.filter(
+        (m) =>
+          m.title.toLowerCase().includes(q) ||
+          (m.description && m.description.toLowerCase().includes(q)) ||
+          (m.file_name && m.file_name.toLowerCase().includes(q))
       );
     }
 
     setFilteredMaterials(filtered);
+  };
+
+  const handleOpenMaterial = (material) => {
+    if (isMaterialLocked(material)) {
+      setPaywallMaterial(material);
+      return;
+    }
+    setActiveMaterial(material);
+  };
+
+  const handleSubscribedSuccess = async ({ subscribedSubjects: nextSubjects, item }) => {
+    if (Array.isArray(nextSubjects)) {
+      setSubscribedList(nextSubjects);
+    }
+    setPaywallMaterial(null);
+    const updatedList = await fetchMaterials();
+    if (item?.id) {
+      const unlocked = updatedList.find((m) => m.id === item.id);
+      if (unlocked && !unlocked.is_locked) {
+        setActiveMaterial(unlocked);
+      }
+    }
   };
 
   const handleSearch = (e) => {
@@ -257,15 +290,19 @@ const StudentMaterials = () => {
         <div className="space-y-1.5">
           <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-2 px-1">Filter by subject</span>
           <div className="flex flex-wrap gap-2 py-1 max-h-[85px] overflow-y-auto">
-            {subjects.map((sub) => (
-              <button
-                key={sub}
-                onClick={() => handleSubjectChange(sub)}
-                className={`py-2 px-4 rounded-full text-xs font-bold border transition-smooth shadow-sm tracking-wide ${getSubjectColorPill(sub)}`}
-              >
-                {sub === 'Social' ? 'Social Studies' : sub}
-              </button>
-            ))}
+            {subjects.map((sub) => {
+              const locked = sub !== 'All' && !isSubjectSubscribed(sub);
+              return (
+                <button
+                  key={sub}
+                  onClick={() => handleSubjectChange(sub)}
+                  className={`inline-flex items-center gap-1.5 py-2 px-4 rounded-full text-xs font-bold border transition-smooth shadow-sm tracking-wide ${getSubjectColorPill(sub)}`}
+                >
+                  {locked && <Lock className="w-3 h-3 opacity-70" />}
+                  {sub === 'Social' ? 'Social Studies' : sub}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
@@ -284,21 +321,17 @@ const StudentMaterials = () => {
             <HelpCircle className="w-8 h-8 stroke-1.5" />
           </div>
           <h4 className="font-extrabold text-slate-800 dark:text-white text-lg leading-tight">
-            {(JSON.parse(localStorage.getItem('subscribedSubjects') || '[]')).length === 0 
-              ? 'No Subscribed Subjects' 
-              : 'No Materials Found'}
+            No Materials Found
           </h4>
           <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-            {(JSON.parse(localStorage.getItem('subscribedSubjects') || '[]')).length === 0 
-              ? 'You have not subscribed to any subjects yet. Customize your curriculum on the subscription page to unlock reference resources and notebooks!' 
-              : 'There are no reference documents or study guide notes matching your filter choices.'}
+            There are no reference documents or study guide notes matching your filter choices.
           </p>
-          {(JSON.parse(localStorage.getItem('subscribedSubjects') || '[]')).length === 0 && (
+          {subscribedList.length === 0 && (
             <a
               href="/student/subscription"
               className="inline-flex items-center gap-2 mt-5 py-2.5 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs tracking-wide transition-smooth shadow-md shadow-indigo-600/10 shrink-0"
             >
-              Go to Subscription
+              View Subscription Plans
             </a>
           )}
         </div>
@@ -310,19 +343,31 @@ const StudentMaterials = () => {
           className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
         >
           {filteredMaterials.map((material) => {
+            const locked = isMaterialLocked(material);
             return (
               <motion.div
                 key={material.id}
                 variants={cardVariants}
                 whileHover={{ y: -6, boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.05)' }}
-                onClick={() => setActiveMaterial(material)}
-                className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-saas p-6 pb-7 hover:border-slate-300 dark:hover:border-slate-700 transition-smooth flex flex-col justify-between h-[225px] group cursor-pointer"
+                onClick={() => handleOpenMaterial(material)}
+                className={`bg-white dark:bg-slate-900 rounded-3xl border shadow-saas p-6 pb-7 transition-smooth flex flex-col justify-between h-[230px] group cursor-pointer relative overflow-hidden ${
+                  locked
+                    ? 'border-amber-200/80 dark:border-amber-900/50 hover:border-amber-400'
+                    : 'border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
               >
                 {/* Header section */}
                 <div className="space-y-3.5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      {getFileIcon(material.file_type)}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="relative shrink-0">
+                        {getFileIcon(material.file_type)}
+                        {locked && (
+                          <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#101214] text-[#44EDE0] flex items-center justify-center shadow-md border border-[#44EDE0]/50">
+                            <Lock className="w-2.5 h-2.5" />
+                          </span>
+                        )}
+                      </div>
                       <div className="overflow-hidden">
                         <span className={`inline-flex px-2 py-0.5 rounded text-[9px] font-extrabold uppercase border ${getSubjectColorBadge(material.subject)}`}>
                           {material.subject === 'Social' ? 'Social Studies' : material.subject}
@@ -333,9 +378,16 @@ const StudentMaterials = () => {
                       </div>
                     </div>
 
-                    <span className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase shrink-0">
-                      {material.file_type?.toUpperCase()}
-                    </span>
+                    {locked ? (
+                      <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-[#101214] text-[#44EDE0] py-1 px-2 rounded-lg border border-[#44EDE0]/40 shrink-0">
+                        <Crown className="w-3 h-3 fill-[#44EDE0]" />
+                        Premium
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase shrink-0">
+                        {material.file_type?.toUpperCase()}
+                      </span>
+                    )}
                   </div>
 
                   <div className="space-y-1">
@@ -348,18 +400,31 @@ const StudentMaterials = () => {
                   </div>
                 </div>
 
-                {/* Footer view button (no download option) */}
+                {/* Footer view / unlock button (no download option) */}
                 <div className="pt-3 border-t border-slate-50 dark:border-slate-800 mt-2 shrink-0">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setActiveMaterial(material);
+                      handleOpenMaterial(material);
                     }}
-                    className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs tracking-wide transition-smooth shadow-md shadow-indigo-600/10 shrink-0"
+                    className={`flex items-center justify-center gap-2 w-full py-2.5 rounded-xl font-bold text-xs tracking-wide transition-smooth shadow-md shrink-0 ${
+                      locked
+                        ? 'bg-[#101214] hover:bg-[#1B1F24] text-[#44EDE0] border border-[#44EDE0]/30'
+                        : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-600/10'
+                    }`}
                   >
-                    <Eye className="w-4 h-4 shrink-0" />
-                    View Material
+                    {locked ? (
+                      <>
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        Subscribe to View
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="w-4 h-4 shrink-0" />
+                        View Material
+                      </>
+                    )}
                   </button>
                 </div>
               </motion.div>
@@ -374,6 +439,14 @@ const StudentMaterials = () => {
           onClose={() => setActiveMaterial(null)}
         />
       )}
+
+      <SubscriptionPaywallModal
+        isOpen={Boolean(paywallMaterial)}
+        onClose={() => setPaywallMaterial(null)}
+        item={paywallMaterial}
+        itemType="material"
+        onSubscribed={handleSubscribedSuccess}
+      />
     </StudentLayout>
   );
 };

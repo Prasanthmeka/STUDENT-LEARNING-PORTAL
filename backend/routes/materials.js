@@ -14,12 +14,55 @@ const {
 
 const router = express.Router();
 
+function isMaterialPublic(material) {
+  return String(material?.visibility || '').trim().toLowerCase() === 'public';
+}
+
+function subjectsMatch(a, b) {
+  const aNorm = String(a || '').toLowerCase().trim();
+  const bNorm = String(b || '').toLowerCase().trim();
+  return (
+    aNorm === bNorm ||
+    ((aNorm === 'social' || aNorm === 'social studies') &&
+      (bNorm === 'social' || bNorm === 'social studies'))
+  );
+}
+
 function sanitizeMaterialForStudent(material) {
   if (!material) return material;
   const { github_url, ...safeFields } = material;
   return {
     ...safeFields,
     source_type: isGoogleDriveUrl(github_url) ? 'google_drive' : 'external'
+  };
+}
+
+function redactLockedMaterialForStudent(material) {
+  if (!material) return material;
+  return {
+    id: material.id,
+    title: material.title,
+    description: material.description,
+    file_name: material.file_name,
+    file_type: material.file_type,
+    subject: material.subject,
+    class: material.class,
+    is_published: material.is_published,
+    visibility: material.visibility || 'Premium Only',
+    is_premium: true,
+    is_locked: true,
+    created_at: material.created_at,
+    updated_at: material.updated_at
+  };
+}
+
+function markUnlockedMaterialForStudent(material) {
+  const sanitized = sanitizeMaterialForStudent(material);
+  return {
+    ...sanitized,
+    visibility: material?.visibility || 'Premium Only',
+    is_premium: !isMaterialPublic(material),
+    is_locked: false
   };
 }
 
@@ -64,16 +107,18 @@ async function authorizeMaterialAccess(user, materialId, headers = {}) {
     if (!matchesStudentClass(material.class, user.class)) {
       return { errorStatus: 403, errorMessage: 'Access denied. This material is not assigned to your class.' };
     }
-    const { getSubscribedSubjects } = require('../utils/subscriptionHelper');
-    const subscribedSubjects = await getSubscribedSubjects(user.id, headers);
-    const isSubscribed = subscribedSubjects.some(s => {
-      const sNorm = s.toLowerCase();
-      const mNorm = (material.subject || '').toLowerCase();
-      return sNorm === mNorm ||
-        ((sNorm === 'social' || sNorm === 'social studies') && (mNorm === 'social' || mNorm === 'social studies'));
-    });
-    if (!isSubscribed) {
-      return { errorStatus: 403, errorMessage: 'Access denied. You are not subscribed to this subject.' };
+    if (!isMaterialPublic(material)) {
+      const { getPaidSubscribedSubjects } = require('../utils/subscriptionHelper');
+      const subscribedSubjects = await getPaidSubscribedSubjects(user.id);
+      const isSubscribed = subscribedSubjects.some((s) => subjectsMatch(s, material.subject));
+      if (!isSubscribed) {
+        return {
+          errorStatus: 403,
+          errorMessage: 'Subscribe to view this study material',
+          errorCode: 'SUBSCRIPTION_REQUIRED',
+          lockedMaterial: redactLockedMaterialForStudent(material)
+        };
+      }
     }
   }
 
@@ -175,26 +220,24 @@ router.get('/', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: error.message });
     }
 
-    // Filter by subscribed subjects and class if user is a student
+    // Return class-matching materials for students, marking unsubscribed premium ones as locked
     if (req.user && req.user.role === 'student') {
-      const { getSubscribedSubjects } = require('../utils/subscriptionHelper');
-      const subscribedSubjects = await getSubscribedSubjects(req.user.id, req.headers);
+      const { getPaidSubscribedSubjects } = require('../utils/subscriptionHelper');
+      const subscribedSubjects = await getPaidSubscribedSubjects(req.user.id);
 
-      const filtered = (data || [])
-        .filter(m => {
-          if (!matchesStudentClass(m.class, req.user.class)) {
-            return false;
-          }
-          return subscribedSubjects.some(s => {
-            const sNorm = s.toLowerCase();
-            const mNorm = m.subject?.toLowerCase() || '';
-            return sNorm === mNorm ||
-              ((sNorm === 'social' || sNorm === 'social studies') && (mNorm === 'social' || mNorm === 'social studies'));
-          });
-        })
-        .map(sanitizeMaterialForStudent);
+      const classFiltered = (data || []).filter((m) =>
+        matchesStudentClass(m.class, req.user.class)
+      );
 
-      return res.json(filtered);
+      const result = classFiltered.map((m) => {
+        const hasAccess =
+          isMaterialPublic(m) || subscribedSubjects.some((s) => subjectsMatch(s, m.subject));
+        return hasAccess
+          ? markUnlockedMaterialForStudent(m)
+          : redactLockedMaterialForStudent(m);
+      });
+
+      return res.json(result);
     }
 
     res.json((data || []).map(decorateMaterialForAdmin));
@@ -227,7 +270,10 @@ router.get('/:id/content', authenticateToken, async (req, res) => {
   try {
     const authResult = await authorizeMaterialAccess(req.user, req.params.id, req.headers);
     if (authResult.errorStatus) {
-      return res.status(authResult.errorStatus).json({ error: authResult.errorMessage });
+      return res.status(authResult.errorStatus).json({
+        error: authResult.errorMessage,
+        ...(authResult.errorCode ? { code: authResult.errorCode } : {})
+      });
     }
 
     const { material } = authResult;
@@ -256,7 +302,10 @@ router.get('/:id/viewer-fallback', authenticateToken, async (req, res) => {
   try {
     const authResult = await authorizeMaterialAccess(req.user, req.params.id, req.headers);
     if (authResult.errorStatus) {
-      return res.status(authResult.errorStatus).json({ error: authResult.errorMessage });
+      return res.status(authResult.errorStatus).json({
+        error: authResult.errorMessage,
+        ...(authResult.errorCode ? { code: authResult.errorCode } : {})
+      });
     }
 
     const { material } = authResult;
@@ -299,7 +348,10 @@ router.get('/render', async (req, res) => {
 
     const authResult = await authorizeMaterialAccess(decoded, id, headersFallback);
     if (authResult.errorStatus) {
-      return res.status(authResult.errorStatus).json({ error: authResult.errorMessage });
+      return res.status(authResult.errorStatus).json({
+        error: authResult.errorMessage,
+        ...(authResult.errorCode ? { code: authResult.errorCode } : {})
+      });
     }
 
     const { material } = authResult;
@@ -331,11 +383,15 @@ router.get('/:id', authenticateToken, async (req, res) => {
   try {
     const authResult = await authorizeMaterialAccess(req.user, req.params.id, req.headers);
     if (authResult.errorStatus) {
-      return res.status(authResult.errorStatus).json({ error: authResult.errorMessage });
+      return res.status(authResult.errorStatus).json({
+        error: authResult.errorMessage,
+        ...(authResult.errorCode ? { code: authResult.errorCode } : {}),
+        ...(authResult.lockedMaterial ? { material: authResult.lockedMaterial } : {})
+      });
     }
 
     if (req.user && req.user.role === 'student') {
-      return res.json(sanitizeMaterialForStudent(authResult.material));
+      return res.json(markUnlockedMaterialForStudent(authResult.material));
     }
 
     res.json(decorateMaterialForAdmin(authResult.material));

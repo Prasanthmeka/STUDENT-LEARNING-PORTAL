@@ -65,6 +65,38 @@ const filterByQuestionNumbers = (questions, numbersStr) => {
   return questions.filter((_, idx) => requestedNumbers.has(idx + 1));
 };
 
+// Helper to check if a quiz is publicly accessible without a paid subscription
+const isQuizPublic = (quiz) => String(quiz?.visibility || '').trim().toLowerCase() === 'public';
+
+const subjectsMatch = (a, b) => {
+  const aNorm = String(a || '').toLowerCase().trim();
+  const bNorm = String(b || '').toLowerCase().trim();
+  return (
+    aNorm === bNorm ||
+    ((aNorm === 'social' || aNorm === 'social studies') &&
+      (bNorm === 'social' || bNorm === 'social studies'))
+  );
+};
+
+const redactLockedQuizForStudent = (quiz) => ({
+  id: quiz.id,
+  title: quiz.title,
+  description: quiz.description,
+  total_questions: quiz.total_questions,
+  passing_score: quiz.passing_score,
+  time_limit_minutes: quiz.time_limit_minutes,
+  subject: quiz.subject,
+  class: quiz.class,
+  is_published: quiz.is_published,
+  is_competitive: quiz.is_competitive,
+  visibility: quiz.visibility || 'Premium Only',
+  is_premium: true,
+  is_locked: true,
+  attempt: null,
+  created_at: quiz.created_at,
+  updated_at: quiz.updated_at
+});
+
 // Helper to ensure database UTC timestamps have Z indicator
 const normalizeAttempt = (a) => {
   if (!a) return a;
@@ -347,19 +379,10 @@ router.get('/', async (req, res) => {
         return res.json(enrichedCompetitiveQuizzes);
       }
 
-      // Check if student is an active paid subscriber
+      // Check if student is an active paid subscriber (still show locked quizzes so students can subscribe)
       const { isPaidSubscriber, getPaidSubscribedSubjects } = require('../utils/subscriptionHelper');
       const isPaid = await isPaidSubscriber(userId);
-
-      // Free Trial students are NOT allowed to see tests!
-      if (!isPaid) {
-        return res.json([]);
-      }
-
-      const paidSubjects = await getPaidSubscribedSubjects(userId);
-      if (!paidSubjects || paidSubjects.length === 0) {
-        return res.json([]);
-      }
+      const paidSubjects = isPaid ? await getPaidSubscribedSubjects(userId) : [];
 
       // 1. Fetch all published quizzes directly
       const { data: publishedQuizzes, error: pubError } = await supabase
@@ -414,7 +437,7 @@ router.get('/', async (req, res) => {
         }
       }
 
-      // Filter candidate quizzes for subscribed student
+      // Return class-matching non-competitive quizzes, marking unsubscribed ones as locked
       const quizzes = candidateQuizzes
         .filter(q => {
           if (!q) return false;
@@ -435,18 +458,22 @@ router.get('/', async (req, res) => {
             return false;
           }
 
-          // For standard subject quizzes: must match student's paid subscribed subjects
-          return paidSubjects.some(s => {
-            const sNorm = s.toLowerCase().trim();
-            const qNorm = q.subject?.toLowerCase().trim() || '';
-            return sNorm === qNorm || 
-              ((sNorm === 'social' || sNorm === 'social studies') && (qNorm === 'social' || qNorm === 'social studies'));
-          });
+          return true;
         })
         .map(q => {
+          const hasAccess =
+            isQuizPublic(q) || (isPaid && paidSubjects.some(s => subjectsMatch(s, q.subject)));
+
+          if (!hasAccess) {
+            return redactLockedQuizForStudent(q);
+          }
+
           const attempt = attemptsMap[q.id] || null;
           return {
             ...q,
+            visibility: q.visibility || 'Premium Only',
+            is_premium: !isQuizPublic(q),
+            is_locked: false,
             attempt: attempt ? {
               id: attempt.id,
               status: attempt.status,
@@ -502,27 +529,20 @@ router.get('/:id', authenticateToken, async (req, res) => {
           return res.status(403).json({ error: 'Access denied. Competitive quizzes are only available through the quiz portal.' });
         }
 
-        // In courses portal: only active paid subscribers can access tests
-        const { isPaidSubscriber, getPaidSubscribedSubjects } = require('../utils/subscriptionHelper');
-        const isPaid = await isPaidSubscriber(req.user.id);
-        if (!isPaid) {
-          return res.status(403).json({ 
-            error: 'Subscription required. Mock tests and assessments are exclusive to subscribed students.' 
-          });
-        }
+        // In courses portal: only active paid subscribers can access non-public tests
+        if (!isQuizPublic(quizData)) {
+          const { isPaidSubscriber, getPaidSubscribedSubjects } = require('../utils/subscriptionHelper');
+          const isPaid = await isPaidSubscriber(req.user.id);
+          const paidSubjects = isPaid ? await getPaidSubscribedSubjects(req.user.id) : [];
+          const isSubscribedToSubject = paidSubjects.some(s => subjectsMatch(s, quizData.subject));
 
-        const paidSubjects = await getPaidSubscribedSubjects(req.user.id);
-        const isSubscribedToSubject = paidSubjects.some(s => {
-          const sNorm = s.toLowerCase().trim();
-          const qNorm = quizData.subject?.toLowerCase().trim() || '';
-          return sNorm === qNorm || 
-            ((sNorm === 'social' || sNorm === 'social studies') && (qNorm === 'social' || qNorm === 'social studies'));
-        });
-
-        if (!isSubscribedToSubject) {
-          return res.status(403).json({ 
-            error: `Access denied. You are not subscribed to ${quizData.subject || 'this subject'}. Please upgrade your subscription.` 
-          });
+          if (!isPaid || !isSubscribedToSubject) {
+            return res.status(403).json({
+              error: 'Subscribe to attempt this quiz',
+              code: 'SUBSCRIPTION_REQUIRED',
+              quiz: redactLockedQuizForStudent(quizData)
+            });
+          }
         }
       }
     }
@@ -555,31 +575,23 @@ router.post('/:id/submit', authenticateToken, authorizeRole(['student']), async 
         return res.status(403).json({ error: 'Access denied. This quiz is only available through the courses portal.' });
       }
     } else {
-      const { isPaidSubscriber, getPaidSubscribedSubjects } = require('../utils/subscriptionHelper');
-      const isPaid = await isPaidSubscriber(req.user.id);
-      if (!isPaid) {
-        return res.status(403).json({ 
-          error: 'Subscription required. Mock tests and assessments are exclusive to subscribed students.' 
-        });
-      }
-
       const { data: qCheck } = await supabase.from('quizzes').select('subject, is_competitive').eq('id', quizId).single();
       if (qCheck?.is_competitive) {
         return res.status(403).json({ error: 'Access denied. Competitive quizzes are only available through the quiz portal.' });
       }
 
-      const paidSubjects = await getPaidSubscribedSubjects(req.user.id);
-      const isSubscribedToSubject = paidSubjects.some(s => {
-        const sNorm = s.toLowerCase().trim();
-        const qNorm = qCheck?.subject?.toLowerCase().trim() || '';
-        return sNorm === qNorm || 
-          ((sNorm === 'social' || sNorm === 'social studies') && (qNorm === 'social' || qNorm === 'social studies'));
-      });
+      if (!isQuizPublic(qCheck)) {
+        const { isPaidSubscriber, getPaidSubscribedSubjects } = require('../utils/subscriptionHelper');
+        const isPaid = await isPaidSubscriber(req.user.id);
+        const paidSubjects = isPaid ? await getPaidSubscribedSubjects(req.user.id) : [];
+        const isSubscribedToSubject = paidSubjects.some(s => subjectsMatch(s, qCheck?.subject));
 
-      if (!isSubscribedToSubject) {
-        return res.status(403).json({ 
-          error: `Access denied. You are not subscribed to ${qCheck?.subject || 'this subject'}.` 
-        });
+        if (!isPaid || !isSubscribedToSubject) {
+          return res.status(403).json({
+            error: 'Subscribe to attempt this quiz',
+            code: 'SUBSCRIPTION_REQUIRED'
+          });
+        }
       }
     }
 
