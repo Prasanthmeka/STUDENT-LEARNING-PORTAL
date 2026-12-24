@@ -45,6 +45,7 @@ const QuizCreate = () => {
   const [quizDuration, setQuizDuration] = useState('20 mins');
   const [passingMarks, setPassingMarks] = useState(50);
   const [quizClasses, setQuizClasses] = useState(['All Classes']);
+  const [quizVisibility, setQuizVisibility] = useState('Premium Only');
   const [isCompetitive, setIsCompetitive] = useState(false);
 
   // --- MANUAL ENTRY STATE ---
@@ -248,6 +249,7 @@ const QuizCreate = () => {
         questions: manualQuestions,
         class: formatClassSelection(quizClasses),
         status: 'Active',
+        visibility: quizVisibility,
         is_competitive: isCompetitive
       };
 
@@ -563,6 +565,7 @@ const QuizCreate = () => {
           : generatedQuestions,
         class: formatClassSelection(quizClasses),
         status: 'Active',
+        visibility: quizVisibility,
         is_competitive: isCompetitive
       };
 
@@ -759,6 +762,19 @@ const QuizCreate = () => {
                 <MultiClassSelect
                   value={quizClasses}
                   onChange={setQuizClasses}
+                  direction="up"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[10px] text-slate-455 uppercase tracking-wider block">Visibility</label>
+                <CustomSelect
+                  value={quizVisibility}
+                  onChange={setQuizVisibility}
+                  options={[
+                    { value: 'Premium Only', label: 'Premium Only' },
+                    { value: 'Public', label: 'Public (Free)' }
+                  ]}
                   direction="up"
                 />
               </div>

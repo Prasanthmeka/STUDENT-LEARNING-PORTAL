@@ -55,8 +55,36 @@ function normalizeSubject(subject) {
   return SUBJECT_MAP[subject.trim().toLowerCase()] || subject;
 }
 
+function normalizeVisibility(visibility) {
+  const norm = String(visibility || '').trim().toLowerCase();
+  if (norm === 'public' || norm === 'free' || norm === 'public (free)') {
+    return 'Public';
+  }
+  return 'Premium Only';
+}
+
 function isVideoPublic(video) {
-  return String(video?.visibility || '').trim().toLowerCase() === 'public';
+  return normalizeVisibility(video?.visibility) === 'Public';
+}
+
+function isMissingVisibilityColumnError(error) {
+  if (!error) return false;
+  const msg = String(error.message || '').toLowerCase();
+  const code = String(error.code || '');
+  return (
+    ((code === 'PGRST204' || code === '42703') && msg.includes('visibility')) ||
+    (msg.includes('visibility') && (msg.includes('column') || msg.includes('schema cache')))
+  );
+}
+
+function decorateVideoForAdmin(video) {
+  if (!video) return video;
+  const visibility = normalizeVisibility(video.visibility);
+  return {
+    ...video,
+    visibility,
+    is_premium: visibility !== 'Public'
+  };
 }
 
 function subjectsMatch(a, b) {
@@ -152,7 +180,7 @@ function redactLockedVideoForStudent(video) {
     playlist_group_id: sanitized.playlist_group_id || null,
     playlist_index: sanitized.playlist_index ?? null,
     is_published: sanitized.is_published,
-    visibility: video?.visibility || 'Premium Only',
+    visibility: normalizeVisibility(video?.visibility),
     is_premium: true,
     is_locked: true,
     youtube_url: null,
@@ -164,10 +192,11 @@ function redactLockedVideoForStudent(video) {
 
 function markUnlockedVideoForStudent(video) {
   const sanitized = sanitizeVideoForStudent(video);
+  const visibility = normalizeVisibility(video?.visibility);
   return {
     ...sanitized,
-    visibility: video?.visibility || 'Premium Only',
-    is_premium: !isVideoPublic(video),
+    visibility,
+    is_premium: visibility !== 'Public',
     is_locked: false
   };
 }
@@ -201,8 +230,11 @@ router.post('/playlist', authenticateToken, authorizeRole(['admin']), async (req
       chapter,
       description,
       videos: selectedVideos,
+      visibility,
       is_published = true
     } = req.body;
+
+    const normalizedVisibility = normalizeVisibility(visibility);
 
     subject = normalizeSubject(subject);
     if (!subject) {
@@ -267,6 +299,7 @@ router.post('/playlist', authenticateToken, authorizeRole(['admin']), async (req
           duration_minutes: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : null,
           subject,
           class: normalizedClass,
+          visibility: normalizedVisibility,
           uploaded_by: req.user.id,
           is_published: Boolean(is_published)
         };
@@ -285,6 +318,11 @@ router.post('/playlist', authenticateToken, authorizeRole(['admin']), async (req
         .select();
 
       if (error) {
+        if (isMissingVisibilityColumnError(error)) {
+          return res.status(400).json({
+            error: "Database column 'videos.visibility' is missing. Run this SQL in Supabase SQL Editor: ALTER TABLE videos ADD COLUMN IF NOT EXISTS visibility VARCHAR(50) DEFAULT 'Premium Only';"
+          });
+        }
         return res.status(400).json({ error: error.message });
       }
       if (Array.isArray(batchData)) {
@@ -327,13 +365,15 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
       subject,
       class: videoClass,
       duration_minutes,
-      thumbnail_url
+      thumbnail_url,
+      visibility
     } = req.body;
 
     const finalYoutubeUrl = youtube_url || url;
     const finalVideoType = String(video_type || 'recorded').toLowerCase();
     subject = normalizeSubject(subject);
     const normalizedClass = normalizeClassSelection(req.body.classes ?? videoClass);
+    const normalizedVisibility = normalizeVisibility(visibility);
 
     const parsedDuration = parseInt(duration_minutes, 10);
 
@@ -351,6 +391,7 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
           duration_minutes: Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : null,
           subject,
           class: normalizedClass,
+          visibility: normalizedVisibility,
           uploaded_by: req.user.id,
           is_published: true
         }
@@ -358,6 +399,11 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
       .select();
 
     if (error) {
+      if (isMissingVisibilityColumnError(error)) {
+        return res.status(400).json({
+          error: "Database column 'videos.visibility' is missing. Run this SQL in Supabase SQL Editor: ALTER TABLE videos ADD COLUMN IF NOT EXISTS visibility VARCHAR(50) DEFAULT 'Premium Only';"
+        });
+      }
       return res.status(400).json({ error: error.message });
     }
 
@@ -434,7 +480,11 @@ router.get('/admin', authenticateToken, authorizeRole(['admin']), async (req, re
       return res.status(400).json({ error: error.message });
     }
 
-    res.json(req.user && req.user.role === 'student' ? sanitizeVideoForStudent(data) : data);
+    res.json(
+      req.user && req.user.role === 'student'
+        ? sanitizeVideoForStudent(data)
+        : (data || []).map(decorateVideoForAdmin)
+    );
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -478,14 +528,15 @@ router.get('/:id', authenticateToken, async (req, res) => {
 // Update Video (Admin Only)
 router.put('/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
   try {
-    const { title, description, is_published, class: videoClass, classes } = req.body;
+    const { title, description, is_published, visibility, class: videoClass, classes } = req.body;
 
     const updatePayload = {
-      title,
-      description,
-      is_published,
       updated_at: new Date()
     };
+    if (title !== undefined) updatePayload.title = title;
+    if (description !== undefined) updatePayload.description = description;
+    if (is_published !== undefined) updatePayload.is_published = is_published;
+    if (visibility !== undefined) updatePayload.visibility = normalizeVisibility(visibility);
     if (classes !== undefined || videoClass !== undefined) {
       updatePayload.class = normalizeClassSelection(classes ?? videoClass);
     }
@@ -498,6 +549,11 @@ router.put('/:id', authenticateToken, authorizeRole(['admin']), async (req, res)
       .select();
 
     if (error) {
+      if (isMissingVisibilityColumnError(error)) {
+        return res.status(400).json({
+          error: "Database column 'videos.visibility' is missing. Run this SQL in Supabase SQL Editor: ALTER TABLE videos ADD COLUMN IF NOT EXISTS visibility VARCHAR(50) DEFAULT 'Premium Only';"
+        });
+      }
       return res.status(400).json({ error: error.message });
     }
 
@@ -505,7 +561,7 @@ router.put('/:id', authenticateToken, authorizeRole(['admin']), async (req, res)
       return res.status(403).json({ error: 'Unauthorized to update this video' });
     }
 
-    res.json({ message: 'Video updated successfully', video: data[0] });
+    res.json({ message: 'Video updated successfully', video: decorateVideoForAdmin(data[0]) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

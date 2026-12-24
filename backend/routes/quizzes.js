@@ -65,8 +65,36 @@ const filterByQuestionNumbers = (questions, numbersStr) => {
   return questions.filter((_, idx) => requestedNumbers.has(idx + 1));
 };
 
+const normalizeVisibility = (visibility) => {
+  const norm = String(visibility || '').trim().toLowerCase();
+  if (norm === 'public' || norm === 'free' || norm === 'public (free)') {
+    return 'Public';
+  }
+  return 'Premium Only';
+};
+
 // Helper to check if a quiz is publicly accessible without a paid subscription
-const isQuizPublic = (quiz) => String(quiz?.visibility || '').trim().toLowerCase() === 'public';
+const isQuizPublic = (quiz) => normalizeVisibility(quiz?.visibility) === 'Public';
+
+const isMissingVisibilityColumnError = (error) => {
+  if (!error) return false;
+  const msg = String(error.message || '').toLowerCase();
+  const code = String(error.code || '');
+  return (
+    ((code === 'PGRST204' || code === '42703') && msg.includes('visibility')) ||
+    (msg.includes('visibility') && (msg.includes('column') || msg.includes('schema cache')))
+  );
+};
+
+const decorateQuizForAdmin = (quiz) => {
+  if (!quiz) return quiz;
+  const visibility = normalizeVisibility(quiz.visibility);
+  return {
+    ...quiz,
+    visibility,
+    is_premium: visibility !== 'Public'
+  };
+};
 
 const subjectsMatch = (a, b) => {
   const aNorm = String(a || '').toLowerCase().trim();
@@ -89,7 +117,7 @@ const redactLockedQuizForStudent = (quiz) => ({
   class: quiz.class,
   is_published: quiz.is_published,
   is_competitive: quiz.is_competitive,
-  visibility: quiz.visibility || 'Premium Only',
+  visibility: normalizeVisibility(quiz.visibility),
   is_premium: true,
   is_locked: true,
   attempt: null,
@@ -121,7 +149,8 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
       time_limit_minutes,
       duration,
       subject,
-      questions
+      questions,
+      visibility
     } = req.body;
 
     const quizId = uuidv4();
@@ -154,6 +183,7 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
 
     const finalTotalQuestions = total_questions !== undefined ? total_questions : (questions ? questions.length : 0);
     const normalizedQuizClass = normalizeClassSelection(req.body.classes ?? req.body.class ?? req.body.quizClass);
+    const normalizedVisibility = normalizeVisibility(visibility);
 
     const { data: quizData, error: quizError } = await supabase
       .from('quizzes')
@@ -168,6 +198,7 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
           time_limit_minutes: finalTimeLimit,
           subject,
           class: normalizedQuizClass,
+          visibility: normalizedVisibility,
           is_published: true, // Manual quizzes are published immediately
           is_competitive: req.body.is_competitive || false
         }
@@ -175,6 +206,11 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
       .select();
 
     if (quizError) {
+      if (isMissingVisibilityColumnError(quizError)) {
+        return res.status(400).json({
+          error: "Database column 'quizzes.visibility' is missing. Run this SQL in Supabase SQL Editor: ALTER TABLE quizzes ADD COLUMN IF NOT EXISTS visibility VARCHAR(50) DEFAULT 'Premium Only';"
+        });
+      }
       return res.status(400).json({ error: quizError.message });
     }
 
@@ -332,7 +368,7 @@ router.get('/', async (req, res) => {
         return res.status(400).json({ error: error.message });
       }
 
-      return res.json(data);
+      return res.json((data || []).map(decorateQuizForAdmin));
     }
 
     // If authenticated student, return published quizzes and permitted quizzes
@@ -471,7 +507,7 @@ router.get('/', async (req, res) => {
           const attempt = attemptsMap[q.id] || null;
           return {
             ...q,
-            visibility: q.visibility || 'Premium Only',
+            visibility: normalizeVisibility(q.visibility),
             is_premium: !isQuizPublic(q),
             is_locked: false,
             attempt: attempt ? {
@@ -575,7 +611,7 @@ router.post('/:id/submit', authenticateToken, authorizeRole(['student']), async 
         return res.status(403).json({ error: 'Access denied. This quiz is only available through the courses portal.' });
       }
     } else {
-      const { data: qCheck } = await supabase.from('quizzes').select('subject, is_competitive').eq('id', quizId).single();
+      const { data: qCheck } = await supabase.from('quizzes').select('subject, is_competitive, visibility').eq('id', quizId).single();
       if (qCheck?.is_competitive) {
         return res.status(403).json({ error: 'Access denied. Competitive quizzes are only available through the quiz portal.' });
       }
@@ -1163,7 +1199,7 @@ router.post('/extract-visual', authenticateToken, authorizeRole(['admin']), asyn
 // Create Quiz from Extracted Questions
 router.post('/from-document', authenticateToken, authorizeRole(['admin']), async (req, res) => {
   try {
-    const { title, description, passing_score, time_limit_minutes, subject, questions } = req.body;
+    const { title, description, passing_score, time_limit_minutes, subject, questions, visibility } = req.body;
 
     if (!title || !questions || questions.length === 0) {
       return res.status(400).json({ error: 'Title and questions are required' });
@@ -1186,6 +1222,7 @@ router.post('/from-document', authenticateToken, authorizeRole(['admin']), async
     }
 
     const normalizedQuizClass = normalizeClassSelection(req.body.classes ?? req.body.class ?? req.body.quizClass);
+    const normalizedVisibility = normalizeVisibility(visibility);
 
     // Create quiz
     const { data: quizData, error: quizError } = await supabase
@@ -1201,12 +1238,18 @@ router.post('/from-document', authenticateToken, authorizeRole(['admin']), async
           time_limit_minutes: time_limit_minutes || 30,
           subject: quizSubject,
           class: normalizedQuizClass,
+          visibility: normalizedVisibility,
           is_published: true
         }
       ])
       .select();
 
     if (quizError) {
+      if (isMissingVisibilityColumnError(quizError)) {
+        return res.status(400).json({
+          error: "Database column 'quizzes.visibility' is missing. Run this SQL in Supabase SQL Editor: ALTER TABLE quizzes ADD COLUMN IF NOT EXISTS visibility VARCHAR(50) DEFAULT 'Premium Only';"
+        });
+      }
       return res.status(400).json({ error: quizError.message });
     }
 
@@ -1317,7 +1360,7 @@ router.get('/admin/all-quizzes', authenticateToken, authorizeRole(['admin']), as
       return res.status(400).json({ error: error.message });
     }
 
-    res.json(data);
+    res.json((data || []).map(decorateQuizForAdmin));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1550,6 +1593,40 @@ router.delete('/:id/permissions/:studentId', authenticateToken, authorizeRole(['
     }
 
     res.json({ message: 'Student access to quiz has been removed' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Admin: Update quiz visibility (Public / Premium Only)
+router.put('/:id/visibility', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+  try {
+    const quizId = req.params.id;
+    const normalizedVisibility = normalizeVisibility(req.body.visibility);
+
+    const { data, error } = await supabase
+      .from('quizzes')
+      .update({ visibility: normalizedVisibility, updated_at: new Date() })
+      .eq('id', quizId)
+      .select();
+
+    if (error) {
+      if (isMissingVisibilityColumnError(error)) {
+        return res.status(400).json({
+          error: "Database column 'quizzes.visibility' is missing. Run this SQL in Supabase SQL Editor: ALTER TABLE quizzes ADD COLUMN IF NOT EXISTS visibility VARCHAR(50) DEFAULT 'Premium Only';"
+        });
+      }
+      return res.status(400).json({ error: error.message });
+    }
+
+    if (!data || data.length === 0) {
+      return res.status(404).json({ error: 'Quiz not found' });
+    }
+
+    res.json({
+      message: `Quiz set to ${normalizedVisibility === 'Public' ? 'Free (Public)' : 'Premium Only'}`,
+      quiz: decorateQuizForAdmin(data[0])
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

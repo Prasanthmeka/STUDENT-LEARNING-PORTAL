@@ -39,6 +39,7 @@ CREATE TABLE videos (
   duration_minutes INT,
   subject VARCHAR(100) CHECK (subject IN ('Telugu', 'Hindi', 'English', 'Maths', 'Physics', 'Chemistry', 'Biology', 'Social')),
   class TEXT,
+  visibility VARCHAR(50) DEFAULT 'Premium Only',
   is_published BOOLEAN DEFAULT FALSE,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -56,6 +57,7 @@ CREATE TABLE study_materials (
   file_type VARCHAR(50),
   subject VARCHAR(100) CHECK (subject IN ('Telugu', 'Hindi', 'English', 'Maths', 'Physics', 'Chemistry', 'Biology', 'Social')),
   class TEXT,
+  visibility VARCHAR(50) DEFAULT 'Premium Only',
   is_published BOOLEAN DEFAULT FALSE,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -74,6 +76,7 @@ CREATE TABLE quizzes (
   subject VARCHAR(100) CHECK (subject IN ('Telugu', 'Hindi', 'English', 'Maths', 'Physics', 'Chemistry', 'Biology', 'Social')),
   class TEXT,
   source_document_url VARCHAR(500),
+  visibility VARCHAR(50) DEFAULT 'Premium Only',
   is_published BOOLEAN DEFAULT FALSE,
   is_competitive BOOLEAN DEFAULT FALSE,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

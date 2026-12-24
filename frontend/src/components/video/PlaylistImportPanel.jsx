@@ -40,6 +40,7 @@ const PlaylistImportPanel = ({
   const [selectedSubject, setSelectedSubject] = useState(subject);
   const [videoClasses, setVideoClasses] = useState(() => toClassArray(defaultClass || 'Class 6'));
   const [chapter, setChapter] = useState('');
+  const [visibility, setVisibility] = useState('Premium Only');
   const [description, setDescription] = useState('');
 
   const [fetching, setFetching] = useState(false);
@@ -135,6 +136,7 @@ const PlaylistImportPanel = ({
         class: formatClassSelection(videoClasses),
         chapter: chapter.trim(),
         description: description.trim(),
+        visibility,
         videos: videosToUpload,
         is_published: true
       });
@@ -326,6 +328,22 @@ const PlaylistImportPanel = ({
           </div>
         </div>
       )}
+
+      {/* Visibility + Optional Shared Description */}
+      <div className="space-y-1.5">
+        <label className="text-[10px] text-slate-450 uppercase tracking-wider block">
+          Visibility Status
+        </label>
+        <CustomSelect
+          value={visibility}
+          onChange={setVisibility}
+          options={[
+            { value: 'Premium Only', label: 'Premium Only' },
+            { value: 'Public', label: 'Public (Free)' }
+          ]}
+          className="!py-2.5 bg-slate-50 dark:bg-slate-900 border-slate-205 dark:border-slate-850"
+        />
+      </div>
 
       {/* Optional Shared Description */}
       <div className="space-y-1.5">
