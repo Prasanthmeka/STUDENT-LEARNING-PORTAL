@@ -1,5 +1,130 @@
 const nodemailer = require('nodemailer');
 
+const escapeHtml = (value) =>
+  String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const createTransporter = async () => {
+  const isSmtpConfigured = Boolean(
+    process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
+  );
+
+  if (isSmtpConfigured) {
+    console.log('✉️ Configuring production SMTP transporter...');
+    const transporter = nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port: parseInt(process.env.SMTP_PORT || '587', 10),
+      secure: process.env.SMTP_SECURE === 'true',
+      auth: {
+        user: process.env.SMTP_USER,
+        pass: process.env.SMTP_PASS,
+      },
+    });
+    return { transporter, isSmtpConfigured };
+  }
+
+  console.log('✉️ No production SMTP credentials found. Initializing ethereal.email test server fallback...');
+  const testAccount = await nodemailer.createTestAccount();
+  const transporter = nodemailer.createTransport({
+    host: 'smtp.ethereal.email',
+    port: 587,
+    secure: false,
+    auth: {
+      user: testAccount.user,
+      pass: testAccount.pass,
+    },
+  });
+  return { transporter, isSmtpConfigured };
+};
+
+/**
+ * Sends a 6-digit email verification OTP to a prospective student.
+ *
+ * @param {string} toEmail - Student's normalized email address
+ * @param {string} otp - 6-digit verification code
+ * @param {string} fullName - Optional student's full name
+ */
+const sendOtpEmail = async (toEmail, otp, fullName = '') => {
+  try {
+    const { transporter, isSmtpConfigured } = await createTransporter();
+    const safeName = escapeHtml(fullName.trim() || 'Student');
+    const safeEmail = escapeHtml(toEmail);
+    const safeOtp = escapeHtml(otp);
+
+    const otpHtml = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <title>Verify your email - LearnoQube</title>
+    </head>
+    <body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+      <div style="max-width:560px;margin:40px auto;background-color:#ffffff;border-radius:24px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 10px 30px rgba(0,0,0,0.04);">
+        <div style="background:linear-gradient(135deg,#4f46e5 0%,#7c3aed 100%);padding:36px 32px;text-align:center;">
+          <div style="font-size:26px;font-weight:800;color:#ffffff;letter-spacing:-0.5px;">LearnoQube</div>
+          <span style="display:block;font-size:11px;font-weight:700;color:rgba(255,255,255,0.75);text-transform:uppercase;letter-spacing:2px;margin-top:6px;">Email Verification</span>
+        </div>
+        <div style="padding:40px 32px;color:#0f172a;">
+          <h1 style="font-size:22px;font-weight:800;margin:0 0 12px 0;">Verify your email address</h1>
+          <p style="font-size:15px;line-height:1.6;color:#475569;margin:0 0 24px 0;">
+            Hi ${safeName}, use the 6-digit verification code below to complete your LearnoQube student registration:
+          </p>
+          <div style="background-color:#f1f5f9;border:1px dashed #6366f1;border-radius:16px;padding:24px;text-align:center;margin:0 0 24px 0;">
+            <span style="font-size:36px;font-weight:800;letter-spacing:10px;color:#4f46e5;font-family:'Courier New',monospace;">${safeOtp}</span>
+          </div>
+          <p style="font-size:13px;line-height:1.6;color:#64748b;margin:0;">
+            This code expires in <strong>10 minutes</strong>. Do not share it with anyone.<br>
+            If you did not request this code, you can safely ignore this email.
+          </p>
+        </div>
+        <div style="background-color:#f8fafc;padding:24px 32px;text-align:center;border-top:1px solid #f1f5f9;">
+          <p style="font-size:12px;color:#94a3b8;margin:0;">
+            Sent to <span style="color:#64748b;font-weight:600;">${safeEmail}</span> for LearnoQube account verification.
+          </p>
+        </div>
+      </div>
+    </body>
+    </html>
+    `;
+
+    const mailOptions = {
+      from: process.env.EMAIL_FROM || '"LearnoQube Portal" <noreply@learnoqube.com>',
+      to: toEmail,
+      subject: `${safeOtp} is your LearnoQube verification code`,
+      text: `Hi ${fullName.trim() || 'Student'},\n\nYour LearnoQube 6-digit verification code is: ${otp}\n\nThis code expires in 10 minutes. Do not share it with anyone.\nIf you did not request this code, you can safely ignore this email.`,
+      html: otpHtml,
+    };
+
+    const info = await transporter.sendMail(mailOptions);
+    console.log(
+      `✉️ OTP verification email dispatched: id=${info.messageId} accepted=${JSON.stringify(info.accepted)} rejected=${JSON.stringify(info.rejected)} response=${info.response}`
+    );
+
+    if (Array.isArray(info.rejected) && info.rejected.length > 0 && (!info.accepted || info.accepted.length === 0)) {
+      throw new Error(`SMTP server rejected recipient: ${toEmail}`);
+    }
+
+    if (!isSmtpConfigured) {
+      const previewUrl = nodemailer.getTestMessageUrl(info);
+      console.log('------------------------------------------------------------');
+      console.log('✉️ LOCAL DEVELOPMENT TESTING DETECTED (Simulated Ethereal)');
+      console.log(`✉️ Verification OTP for ${toEmail}: ${otp}`);
+      console.log(`✉️ Preview OTP email in browser:\n${previewUrl}`);
+      console.log('------------------------------------------------------------');
+    }
+
+    return { info, isTestMode: !isSmtpConfigured };
+  } catch (err) {
+    console.error('❌ Failed to dispatch OTP verification email:', err);
+    throw err;
+  }
+};
+
 /**
  * Sends a premium styled welcome email to newly registered students.
  * 
@@ -8,33 +133,10 @@ const nodemailer = require('nodemailer');
  */
 const sendWelcomeEmail = async (toEmail, fullName) => {
   try {
-    let transporter;
-    const isSmtpConfigured = process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS;
-
-    if (isSmtpConfigured) {
-      console.log('✉️ Configuring production SMTP transporter...');
-      transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
-        port: parseInt(process.env.SMTP_PORT || '587', 10),
-        secure: process.env.SMTP_SECURE === 'true',
-        auth: {
-          user: process.env.SMTP_USER,
-          pass: process.env.SMTP_PASS,
-        },
-      });
-    } else {
-      console.log('✉️ No production SMTP credentials found. Initializing ethereal.email test server fallback...');
-      const testAccount = await nodemailer.createTestAccount();
-      transporter = nodemailer.createTransport({
-        host: 'smtp.ethereal.email',
-        port: 587,
-        secure: false,
-        auth: {
-          user: testAccount.user,
-          pass: testAccount.pass,
-        },
-      });
-    }
+    const { transporter, isSmtpConfigured } = await createTransporter();
+    const safeName = escapeHtml(fullName);
+    const safeEmail = escapeHtml(toEmail);
+    const loginUrl = `${(process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '')}/login`;
 
     const welcomeHtml = `
     <!DOCTYPE html>
@@ -211,7 +313,7 @@ const sendWelcomeEmail = async (toEmail, fullName) => {
         
         <!-- BODY CONTENT -->
         <div class="body-content">
-          <h1>Welcome aboard, ${fullName}! 🚀</h1>
+          <h1>Welcome aboard, ${safeName}! 🚀</h1>
           <p>
             We are thrilled to welcome you to the <span class="highlight-text">LearnoQube student community</span>! Your account has been registered successfully.
           </p>
@@ -250,7 +352,7 @@ const sendWelcomeEmail = async (toEmail, fullName) => {
           
           <!-- CALL TO ACTION -->
           <div class="btn-container">
-            <a href="http://localhost:3000/login" class="btn-primary" target="_blank">Access Student Workspace</a>
+            <a href="${loginUrl}" class="btn-primary" target="_blank">Access Student Workspace</a>
           </div>
           
           <p style="margin-bottom: 0; font-size: 14px; color: #64748b;">
@@ -263,7 +365,7 @@ const sendWelcomeEmail = async (toEmail, fullName) => {
         <div class="footer">
           <div class="footer-logo">LearnoQube Edumaster Pro</div>
           <p class="footer-text">
-            This welcome confirmation was sent to <span style="color:#64748b; font-weight:600;">${toEmail}</span>.<br>
+            This welcome confirmation was sent to <span style="color:#64748b; font-weight:600;">${safeEmail}</span>.<br>
             If you need assistance, contact our technical desk at <a href="mailto:support@learnoqube.com" class="support-link">support@learnoqube.com</a>.
           </p>
         </div>
@@ -296,4 +398,4 @@ const sendWelcomeEmail = async (toEmail, fullName) => {
   }
 };
 
-module.exports = { sendWelcomeEmail };
+module.exports = { sendOtpEmail, sendWelcomeEmail };

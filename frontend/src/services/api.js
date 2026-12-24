@@ -34,8 +34,9 @@ API.interceptors.response.use(
       const errorMsg = error.response.data?.error || '';
       const isLoginRequest = error.config && error.config.url && error.config.url.endsWith('/auth/login');
       const isRegisterRequest = error.config && error.config.url && error.config.url.endsWith('/auth/register');
+      const isSendOtpRequest = error.config && error.config.url && error.config.url.endsWith('/auth/send-otp');
 
-      if (!isLoginRequest && !isRegisterRequest) {
+      if (!isLoginRequest && !isRegisterRequest && !isSendOtpRequest) {
         localStorage.removeItem('token');
         localStorage.removeItem('subscribedSubjects');
         localStorage.removeItem('activePlan');
@@ -56,6 +57,7 @@ API.interceptors.response.use(
 
 // Auth APIs
 export const authAPI = {
+  sendOtp: (data) => API.post('/auth/send-otp', data),
   register: (userData) => API.post('/auth/register', userData),
   login: (credentials) => API.post('/auth/login', credentials),
   getProfile: () => API.get('/auth/profile'),
