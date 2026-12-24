@@ -1,21 +1,139 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const rateLimit = require('express-rate-limit');
 const { v4: uuidv4 } = require('uuid');
 const supabase = require('../utils/supabase');
-const { sendWelcomeEmail } = require('../utils/email');
+const { sendOtpEmail, sendWelcomeEmail } = require('../utils/email');
 const { createRegistrationNotification } = require('../utils/notificationHelper');
+const {
+  normalizeEmail,
+  isValidEmailFormat,
+  escapeIlike,
+  hasValidMailDomain,
+  generateOtp,
+  createVerificationToken,
+  verifyOtpToken,
+  markVerificationTokenUsed
+} = require('../utils/emailVerification');
 
 const router = express.Router();
 
-// Register User
-router.post('/register', async (req, res) => {
-  try {
-    const { email, password, full_name, class: userClass } = req.body;
-    const role = 'student'; // Force role to student for public registration
+const otpLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many verification code requests. Please wait a few minutes and try again.' }
+});
 
-    if (!email || !password || !full_name) {
+const registerLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many registration attempts. Please wait a few minutes and try again.' }
+});
+
+// Send Email Verification OTP
+router.post('/send-otp', otpLimiter, async (req, res) => {
+  try {
+    const { email, full_name } = req.body;
+    const normalizedEmail = normalizeEmail(email);
+
+    if (!normalizedEmail) {
+      return res.status(400).json({ error: 'Email is required' });
+    }
+
+    if (!isValidEmailFormat(normalizedEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address' });
+    }
+
+    const domainCheck = await hasValidMailDomain(normalizedEmail);
+    if (!domainCheck.valid) {
+      return res.status(400).json({ error: domainCheck.reason });
+    }
+
+    // Prevent sending OTP for an already registered account (case-insensitive)
+    const { data: existingUsers, error: lookupError } = await supabase
+      .from('users')
+      .select('id')
+      .ilike('email', escapeIlike(normalizedEmail))
+      .limit(1);
+
+    if (lookupError) {
+      return res.status(500).json({ error: 'Unable to verify email availability right now' });
+    }
+
+    if (existingUsers && existingUsers.length > 0) {
+      return res.status(409).json({ error: 'An account with this email already exists' });
+    }
+
+    const otp = generateOtp();
+    const { verificationToken, expiresInSeconds } = createVerificationToken(normalizedEmail, otp);
+    const { isTestMode } = await sendOtpEmail(normalizedEmail, otp, full_name);
+
+    res.json({
+      message: isTestMode
+        ? 'Verification code generated. Check the backend console for the preview link.'
+        : 'Verification code sent to your email address.',
+      email: normalizedEmail,
+      verificationToken,
+      expiresInSeconds,
+      isTestMode
+    });
+  } catch (err) {
+    console.error('Error in send-otp:', err);
+    res.status(500).json({ error: 'Failed to send verification code. Please try again.' });
+  }
+});
+
+// Register User (requires verified OTP)
+router.post('/register', registerLimiter, async (req, res) => {
+  try {
+    const { email, password, full_name, class: userClass, otp, verificationToken } = req.body;
+    const role = 'student'; // Force role to student for public registration
+    const normalizedEmail = normalizeEmail(email);
+
+    if (!normalizedEmail || !password || !full_name) {
       return res.status(400).json({ error: 'Email, password, and full name are required' });
+    }
+
+    if (!isValidEmailFormat(normalizedEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address' });
+    }
+
+    if (!otp || !verificationToken) {
+      return res.status(400).json({ error: 'Please verify your email with the 6-digit OTP code before registering' });
+    }
+
+    const otpCheck = verifyOtpToken({
+      verificationToken,
+      email: normalizedEmail,
+      otp
+    });
+
+    if (!otpCheck.ok) {
+      const payload = { error: otpCheck.error };
+      if (typeof otpCheck.attemptsRemaining === 'number') {
+        payload.attemptsRemaining = otpCheck.attemptsRemaining;
+      }
+      return res.status(otpCheck.status).json(payload);
+    }
+
+    // Re-check email uniqueness case-insensitively before creating user
+    const { data: existingUsers, error: lookupError } = await supabase
+      .from('users')
+      .select('id')
+      .ilike('email', escapeIlike(normalizedEmail))
+      .limit(1);
+
+    if (lookupError) {
+      return res.status(500).json({ error: 'Unable to verify email availability right now' });
+    }
+
+    if (existingUsers && existingUsers.length > 0) {
+      return res.status(409).json({ error: 'An account with this email already exists' });
     }
 
     const sessionId = uuidv4();
@@ -25,9 +143,9 @@ router.post('/register', async (req, res) => {
       .from('users')
       .insert([
         {
-          email,
+          email: normalizedEmail,
           password_hash: hashedPassword,
-          full_name,
+          full_name: String(full_name).trim(),
           role,
           class: userClass,
           current_session_id: sessionId
@@ -38,6 +156,9 @@ router.post('/register', async (req, res) => {
     if (error) {
       return res.status(400).json({ error: error.message });
     }
+
+    // Mark OTP session token as consumed so it cannot be reused
+    markVerificationTokenUsed(otpCheck.jti, otpCheck.expiresAt);
 
     // Create JWT token
     const token = jwt.sign(
@@ -127,15 +248,16 @@ router.post('/register', async (req, res) => {
 router.post('/login', async (req, res) => {
   try {
     const { email, password, loginType = 'courses' } = req.body;
+    const normalizedEmail = normalizeEmail(email);
 
-    if (!email || !password) {
+    if (!normalizedEmail || !password) {
       return res.status(400).json({ error: 'Email and password are required' });
     }
 
     const { data, error } = await supabase
       .from('users')
       .select('*')
-      .eq('email', email)
+      .ilike('email', escapeIlike(normalizedEmail))
       .single();
 
     if (error || !data) {
