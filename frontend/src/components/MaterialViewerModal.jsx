@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import ReactDOM from 'react-dom';
 import * as pdfjsLib from 'pdfjs-dist/build/pdf';
 import 'pdfjs-dist/build/pdf.worker.entry';
@@ -17,15 +17,23 @@ import {
 } from 'lucide-react';
 import { materialAPI } from '../services/api';
 
+const DESKTOP_DEFAULT_SCALE = 1.15;
+const MAX_SCALE = 3.0;
+const ZOOM_STEP = 0.15;
+
+const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+
 /**
  * Single PDF page canvas with lazy IntersectionObserver rendering so large PDFs stay fast.
  */
-const PdfPageCanvas = ({ pdfDoc, pageNumber, scale, onVisible }) => {
+const PdfPageCanvas = ({ pdfDoc, pageNumber, scale, defaultPageSize, onVisible }) => {
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
   const renderTaskRef = useRef(null);
   const [isVisible, setIsVisible] = useState(pageNumber <= 2);
-  const [pageSize, setPageSize] = useState({ width: 680, height: 900 });
+  const [unscaledSize, setUnscaledSize] = useState(
+    defaultPageSize || { width: 612, height: 792 }
+  );
 
   useEffect(() => {
     const el = containerRef.current;
@@ -58,9 +66,16 @@ const PdfPageCanvas = ({ pdfDoc, pageNumber, scale, onVisible }) => {
         const page = await pdfDoc.getPage(pageNumber);
         if (cancelled) return;
 
+        const baseViewport = page.getViewport({ scale: 1 });
+        setUnscaledSize((prev) =>
+          Math.abs(prev.width - baseViewport.width) > 0.5 ||
+          Math.abs(prev.height - baseViewport.height) > 0.5
+            ? { width: baseViewport.width, height: baseViewport.height }
+            : prev
+        );
+
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const viewport = page.getViewport({ scale });
-        setPageSize({ width: viewport.width, height: viewport.height });
 
         const canvas = canvasRef.current;
         if (!canvas) return;
@@ -74,8 +89,6 @@ const PdfPageCanvas = ({ pdfDoc, pageNumber, scale, onVisible }) => {
         const ctx = canvas.getContext('2d');
         canvas.width = Math.floor(viewport.width * dpr);
         canvas.height = Math.floor(viewport.height * dpr);
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = `${Math.floor(viewport.height)}px`;
 
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.fillStyle = '#ffffff';
@@ -103,17 +116,20 @@ const PdfPageCanvas = ({ pdfDoc, pageNumber, scale, onVisible }) => {
     };
   }, [pdfDoc, pageNumber, scale, isVisible]);
 
+  const displayWidth = Math.max(1, Math.floor(unscaledSize.width * scale));
+  const displayHeight = Math.max(1, Math.floor(unscaledSize.height * scale));
+
   return (
     <div
       ref={containerRef}
       data-page-number={pageNumber}
-      className="relative mx-auto bg-white shadow-xl rounded-lg overflow-hidden border border-slate-200/80 select-none"
-      style={{ width: pageSize.width, minHeight: pageSize.height }}
+      className="relative mx-auto box-content bg-white shadow-xl rounded-md sm:rounded-lg overflow-hidden border border-slate-200/80 select-none"
+      style={{ width: displayWidth, height: displayHeight }}
       onContextMenu={(e) => e.preventDefault()}
     >
       <canvas
         ref={canvasRef}
-        className="block select-none pointer-events-none"
+        className="block w-full h-full select-none pointer-events-none"
         onContextMenu={(e) => e.preventDefault()}
         onDragStart={(e) => e.preventDefault()}
       />
@@ -179,7 +195,10 @@ const MaterialViewerModal = ({ material, onClose }) => {
   const [pdfDoc, setPdfDoc] = useState(null);
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
-  const [scale, setScale] = useState(1.15);
+  const [scale, setScale] = useState(DESKTOP_DEFAULT_SCALE);
+  const [minScale, setMinScale] = useState(0.4);
+  const [defaultPageSize, setDefaultPageSize] = useState({ width: 612, height: 792 });
+  const [isFitToWidth, setIsFitToWidth] = useState(false);
   const [imageBuffer, setImageBuffer] = useState(null);
   const [imageMime, setImageMime] = useState('image/png');
   const [textContent, setTextContent] = useState('');
@@ -187,7 +206,52 @@ const MaterialViewerModal = ({ material, onClose }) => {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const scrollContainerRef = useRef(null);
+  const pagesWrapperRef = useRef(null);
   const modalRootRef = useRef(null);
+  const scaleRef = useRef(scale);
+  const minScaleRef = useRef(minScale);
+  const basePageWidthRef = useRef(612);
+  const isFitToWidthRef = useRef(isFitToWidth);
+  const lastContainerWidthRef = useRef(0);
+  const pendingScrollRef = useRef(null);
+
+  useEffect(() => {
+    scaleRef.current = scale;
+  }, [scale]);
+
+  useEffect(() => {
+    minScaleRef.current = minScale;
+  }, [minScale]);
+
+  useEffect(() => {
+    isFitToWidthRef.current = isFitToWidth;
+  }, [isFitToWidth]);
+
+  const computeFitScale = useCallback((pageWidth) => {
+    const container = scrollContainerRef.current;
+    let availableWidth = window.innerWidth - 20;
+    if (container && container.clientWidth > 0) {
+      const styles = window.getComputedStyle(container);
+      const padLeft = parseFloat(styles.paddingLeft) || 0;
+      const padRight = parseFloat(styles.paddingRight) || 0;
+      // Subtract 4px allowance for page border (2px) and subpixel safety so no horizontal scrollbar appears
+      availableWidth = container.clientWidth - padLeft - padRight - 4;
+    }
+    if (!pageWidth || pageWidth <= 0 || availableWidth <= 0) return DESKTOP_DEFAULT_SCALE;
+    const raw = availableWidth / pageWidth;
+    const floored = Math.floor(raw * 100) / 100;
+    return clamp(floored, 0.25, MAX_SCALE);
+  }, []);
+
+  const fitToScreenWidth = useCallback(() => {
+    const fit = computeFitScale(basePageWidthRef.current);
+    setMinScale(Math.max(0.25, Math.min(0.5, fit)));
+    setScale(fit);
+    setIsFitToWidth(true);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollLeft = 0;
+    }
+  }, [computeFitScale]);
 
   // Block Ctrl+S / Ctrl+P / Esc shortcuts while modal is open
   useEffect(() => {
@@ -220,6 +284,10 @@ const MaterialViewerModal = ({ material, onClose }) => {
       setPdfDoc(null);
       setNumPages(0);
       setCurrentPage(1);
+      setIsFitToWidth(false);
+      setScale(DESKTOP_DEFAULT_SCALE);
+      setMinScale(0.4);
+      setDefaultPageSize({ width: 612, height: 792 });
       setImageBuffer(null);
       setTextContent('');
       setIframeUrl('');
@@ -240,6 +308,33 @@ const MaterialViewerModal = ({ material, onClose }) => {
             loadedPdf.destroy();
             return;
           }
+
+          const firstPage = await loadedPdf.getPage(1);
+          if (cancelled) {
+            loadedPdf.destroy();
+            return;
+          }
+          const baseViewport = firstPage.getViewport({ scale: 1 });
+          const baseSize = { width: baseViewport.width, height: baseViewport.height };
+          basePageWidthRef.current = baseSize.width;
+          setDefaultPageSize(baseSize);
+
+          const fitScale = computeFitScale(baseSize.width);
+          setMinScale(Math.max(0.25, Math.min(0.5, fitScale)));
+
+          if (scrollContainerRef.current) {
+            lastContainerWidthRef.current = scrollContainerRef.current.clientWidth;
+          }
+
+          const isNarrowViewport = window.innerWidth < 768;
+          if (isNarrowViewport || fitScale < DESKTOP_DEFAULT_SCALE) {
+            setScale(fitScale);
+            setIsFitToWidth(true);
+          } else {
+            setScale(DESKTOP_DEFAULT_SCALE);
+            setIsFitToWidth(false);
+          }
+
           setPdfDoc(loadedPdf);
           setNumPages(loadedPdf.numPages);
           setViewMode('pdf');
@@ -315,7 +410,219 @@ const MaterialViewerModal = ({ material, onClose }) => {
         } catch (_) {}
       }
     };
-  }, [material]);
+  }, [material, computeFitScale]);
+
+  // Keep PDF fitted to screen width on orientation change or window resize when in auto-fit mode
+  useEffect(() => {
+    if (viewMode !== 'pdf') return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const handleResize = () => {
+      const width = container.clientWidth;
+      // Ignore height-only changes (e.g. mobile browser address bar show/hide during scroll)
+      if (!width || width === lastContainerWidthRef.current) return;
+      lastContainerWidthRef.current = width;
+
+      const fit = computeFitScale(basePageWidthRef.current);
+      setMinScale(Math.max(0.25, Math.min(0.5, fit)));
+
+      if (isFitToWidthRef.current) {
+        setScale(fit);
+      }
+    };
+
+    lastContainerWidthRef.current = container.clientWidth;
+
+    let observer = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(handleResize);
+      observer.observe(container);
+    }
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+
+    return () => {
+      if (observer) observer.disconnect();
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+    };
+  }, [viewMode, computeFitScale]);
+
+  // Apply focal-point scroll offset synchronously after React commits the new scaled page sizes
+  useLayoutEffect(() => {
+    const pending = pendingScrollRef.current;
+    if (!pending) return;
+    pendingScrollRef.current = null;
+    const container = scrollContainerRef.current;
+    if (container) {
+      container.scrollLeft = Math.max(0, pending.left);
+      container.scrollTop = Math.max(0, pending.top);
+    }
+  }, [scale]);
+
+  // Smooth two-finger pinch-to-zoom and double-tap zoom for mobile PDF viewing
+  useEffect(() => {
+    if (viewMode !== 'pdf') return;
+    const container = scrollContainerRef.current;
+    const wrapper = pagesWrapperRef.current;
+    if (!container || !wrapper) return;
+
+    const getDistance = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    const getMidpoint = (t1, t2) => ({
+      x: (t1.clientX + t2.clientX) / 2,
+      y: (t1.clientY + t2.clientY) / 2
+    });
+
+    let pinchState = null;
+    let lastTap = { time: 0, x: 0, y: 0 };
+    let touchStartSingle = null;
+
+    const onTouchStart = (e) => {
+      if (e.touches.length === 2) {
+        touchStartSingle = null;
+        const [t1, t2] = e.touches;
+        const dist = getDistance(t1, t2);
+        const mid = getMidpoint(t1, t2);
+        const wrapperRect = wrapper.getBoundingClientRect();
+        const originX = mid.x - wrapperRect.left;
+        const originY = mid.y - wrapperRect.top;
+
+        pinchState = {
+          initialDistance: dist || 1,
+          startScale: scaleRef.current,
+          targetScale: scaleRef.current,
+          originX,
+          originY,
+          lastMidX: mid.x,
+          lastMidY: mid.y
+        };
+        wrapper.style.transformOrigin = `${originX}px ${originY}px`;
+        wrapper.style.willChange = 'transform';
+      } else if (e.touches.length === 1 && !pinchState) {
+        const t = e.touches[0];
+        touchStartSingle = { x: t.clientX, y: t.clientY, time: Date.now() };
+      }
+    };
+
+    const onTouchMove = (e) => {
+      if (e.touches.length === 2 && pinchState) {
+        e.preventDefault();
+        const [t1, t2] = e.touches;
+        const dist = getDistance(t1, t2);
+        const mid = getMidpoint(t1, t2);
+        const ratio = dist / pinchState.initialDistance;
+        const targetScale = clamp(
+          Number((pinchState.startScale * ratio).toFixed(3)),
+          minScaleRef.current,
+          MAX_SCALE
+        );
+        const visualRatio = targetScale / pinchState.startScale;
+
+        pinchState.targetScale = targetScale;
+        pinchState.lastMidX = mid.x;
+        pinchState.lastMidY = mid.y;
+        wrapper.style.transform = `scale(${visualRatio})`;
+      } else if (e.touches.length === 1 && touchStartSingle) {
+        const t = e.touches[0];
+        if (Math.hypot(t.clientX - touchStartSingle.x, t.clientY - touchStartSingle.y) > 10) {
+          touchStartSingle = null;
+        }
+      }
+    };
+
+    const finishPinch = () => {
+      if (!pinchState) return;
+      const { startScale, targetScale, originX, originY, lastMidX, lastMidY } = pinchState;
+      pinchState = null;
+
+      wrapper.style.transform = '';
+      wrapper.style.transformOrigin = '';
+      wrapper.style.willChange = '';
+
+      const finalScale = Number(targetScale.toFixed(2));
+      if (Math.abs(finalScale - startScale) < 0.01) return;
+
+      const ratio = finalScale / startScale;
+      const containerRect = container.getBoundingClientRect();
+      const viewX = lastMidX - containerRect.left;
+      const viewY = lastMidY - containerRect.top;
+
+      pendingScrollRef.current = {
+        left: originX * ratio - viewX,
+        top: originY * ratio - viewY
+      };
+
+      const fit = computeFitScale(basePageWidthRef.current);
+      setIsFitToWidth(Math.abs(finalScale - fit) <= 0.02);
+      setScale(finalScale);
+    };
+
+    const onTouchEnd = (e) => {
+      if (pinchState && e.touches.length < 2) {
+        finishPinch();
+        return;
+      }
+
+      if (e.touches.length === 0 && touchStartSingle) {
+        const now = Date.now();
+        const { x, y } = touchStartSingle;
+        touchStartSingle = null;
+
+        if (
+          now - lastTap.time < 300 &&
+          Math.hypot(x - lastTap.x, y - lastTap.y) < 28
+        ) {
+          lastTap = { time: 0, x: 0, y: 0 };
+          const fit = computeFitScale(basePageWidthRef.current);
+          const current = scaleRef.current;
+          const isNearFit = current <= fit * 1.15;
+          const targetScale = isNearFit
+            ? clamp(Number((Math.max(fit * 2, 1.0)).toFixed(2)), fit, MAX_SCALE)
+            : fit;
+
+          if (Math.abs(targetScale - current) >= 0.01) {
+            const wrapperRect = wrapper.getBoundingClientRect();
+            const containerRect = container.getBoundingClientRect();
+            const originX = x - wrapperRect.left;
+            const originY = y - wrapperRect.top;
+            const viewX = x - containerRect.left;
+            const viewY = y - containerRect.top;
+            const ratio = targetScale / current;
+
+            pendingScrollRef.current = {
+              left: isNearFit ? originX * ratio - viewX : 0,
+              top: originY * ratio - viewY
+            };
+            setIsFitToWidth(!isNearFit);
+            setScale(targetScale);
+          }
+        } else {
+          lastTap = { time: now, x, y };
+        }
+      }
+    };
+
+    const onTouchCancel = () => {
+      touchStartSingle = null;
+      finishPinch();
+    };
+
+    container.addEventListener('touchstart', onTouchStart, { passive: true });
+    container.addEventListener('touchmove', onTouchMove, { passive: false });
+    container.addEventListener('touchend', onTouchEnd, { passive: true });
+    container.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      container.removeEventListener('touchstart', onTouchStart);
+      container.removeEventListener('touchmove', onTouchMove);
+      container.removeEventListener('touchend', onTouchEnd);
+      container.removeEventListener('touchcancel', onTouchCancel);
+      wrapper.style.transform = '';
+      wrapper.style.transformOrigin = '';
+      wrapper.style.willChange = '';
+    };
+  }, [viewMode, computeFitScale]);
 
   const scrollToPage = useCallback((pageNum) => {
     const clamped = Math.max(1, Math.min(numPages, pageNum));
@@ -347,7 +654,7 @@ const MaterialViewerModal = ({ material, onClose }) => {
       <style>{`@media print { .material-viewer-protected { display: none !important; } }`}</style>
 
       {/* Top Viewer Toolbar (NO download / print / external open options) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 md:px-6 py-3 bg-slate-900 border-b border-slate-800 text-white shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-3 py-2 sm:px-4 md:px-6 sm:py-3 bg-slate-900 border-b border-slate-800 text-white shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-9 h-9 rounded-xl bg-indigo-500/20 border border-indigo-500/30 text-indigo-400 flex items-center justify-center shrink-0">
             <FileText className="w-4 h-4" />
@@ -371,7 +678,7 @@ const MaterialViewerModal = ({ material, onClose }) => {
         </div>
 
         {/* Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {viewMode === 'pdf' && numPages > 0 && (
             <div className="hidden sm:flex items-center gap-1 bg-slate-800 rounded-xl px-2 py-1 border border-slate-700">
               <button
@@ -402,19 +709,38 @@ const MaterialViewerModal = ({ material, onClose }) => {
             <div className="flex items-center gap-1 bg-slate-800 rounded-xl px-2 py-1 border border-slate-700">
               <button
                 type="button"
-                onClick={() => setScale((s) => Math.max(0.6, Number((s - 0.15).toFixed(2))))}
-                className="p-1 rounded-lg hover:bg-slate-700 transition-colors"
+                onClick={() => {
+                  setIsFitToWidth(false);
+                  setScale((s) => Math.max(minScale, Number((s - ZOOM_STEP).toFixed(2))));
+                }}
+                disabled={scale <= minScale}
+                className="p-1 rounded-lg hover:bg-slate-700 disabled:opacity-30 transition-colors"
                 title="Zoom Out"
               >
                 <ZoomOut className="w-4 h-4" />
               </button>
-              <span className="text-xs font-bold px-1.5 w-12 text-center tabular-nums">
-                {Math.round(scale * 100)}%
-              </span>
+              {viewMode === 'pdf' ? (
+                <button
+                  type="button"
+                  onClick={fitToScreenWidth}
+                  className="text-xs font-bold px-1.5 w-12 text-center tabular-nums rounded-md hover:bg-slate-700 hover:text-indigo-300 transition-colors"
+                  title="Fit to Screen Width"
+                >
+                  {Math.round(scale * 100)}%
+                </button>
+              ) : (
+                <span className="text-xs font-bold px-1.5 w-12 text-center tabular-nums">
+                  {Math.round(scale * 100)}%
+                </span>
+              )}
               <button
                 type="button"
-                onClick={() => setScale((s) => Math.min(2.4, Number((s + 0.15).toFixed(2))))}
-                className="p-1 rounded-lg hover:bg-slate-700 transition-colors"
+                onClick={() => {
+                  setIsFitToWidth(false);
+                  setScale((s) => Math.min(MAX_SCALE, Number((s + ZOOM_STEP).toFixed(2))));
+                }}
+                disabled={scale >= MAX_SCALE}
+                className="p-1 rounded-lg hover:bg-slate-700 disabled:opacity-30 transition-colors"
                 title="Zoom In"
               >
                 <ZoomIn className="w-4 h-4" />
@@ -445,7 +771,7 @@ const MaterialViewerModal = ({ material, onClose }) => {
       {/* Document Viewport */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-auto p-4 md:p-6 bg-slate-900/60"
+        className="flex-1 overflow-auto overscroll-contain p-2 sm:p-4 md:p-6 bg-slate-900/60"
         onContextMenu={(e) => e.preventDefault()}
       >
         {loading && (
@@ -471,13 +797,14 @@ const MaterialViewerModal = ({ material, onClose }) => {
         )}
 
         {!loading && !error && viewMode === 'pdf' && pdfDoc && (
-          <div className="space-y-5 pb-8">
+          <div ref={pagesWrapperRef} className="w-fit min-w-full space-y-3 sm:space-y-5 pb-8">
             {Array.from({ length: numPages }, (_, idx) => (
               <PdfPageCanvas
                 key={idx + 1}
                 pdfDoc={pdfDoc}
                 pageNumber={idx + 1}
                 scale={scale}
+                defaultPageSize={defaultPageSize}
                 onVisible={setCurrentPage}
               />
             ))}
