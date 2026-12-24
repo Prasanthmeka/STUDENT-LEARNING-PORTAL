@@ -38,7 +38,8 @@ const AdminQuizzes = () => {
     time_limit_minutes: 30,
     subject: '',
     class: [],
-    question_numbers: ''
+    question_numbers: '',
+    visibility: 'Premium Only'
   });
 
   const navigate = useNavigate();
@@ -229,6 +230,31 @@ const AdminQuizzes = () => {
     }
   };
 
+  const handleToggleQuizVisibility = async (quizId, currentVisibility) => {
+    const nextVisibility = currentVisibility === 'Public' ? 'Premium Only' : 'Public';
+    setDeletingQuizId(quizId);
+    try {
+      const response = await fetch(`${getApiUrl()}/quizzes/${quizId}/visibility`, {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('token')}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ visibility: nextVisibility })
+      });
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to update visibility');
+      }
+      setMessage(`Quiz set to ${nextVisibility === 'Public' ? 'Free (Public)' : 'Premium Only'}`);
+      loadAllQuizzes();
+    } catch (error) {
+      setMessage('Error updating visibility: ' + error.message);
+    } finally {
+      setDeletingQuizId(null);
+    }
+  };
+
 
   const handleEnableForAllStudents = async (quizId) => {
     if (!window.confirm('Are you sure you want to enable this quiz for all students?')) {
@@ -403,6 +429,7 @@ const AdminQuizzes = () => {
         time_limit_minutes: quizInfo.time_limit_minutes,
         subject: quizInfo.subject,
         class: formatClassSelection(quizInfo.class),
+        visibility: quizInfo.visibility,
         questions: extractedQuestions
       };
 
@@ -427,7 +454,8 @@ const AdminQuizzes = () => {
           time_limit_minutes: 30,
           subject: '',
           class: [],
-          question_numbers: ''
+          question_numbers: '',
+          visibility: 'Premium Only'
         });
       }, 2000);
     } catch (error) {
@@ -573,6 +601,19 @@ const AdminQuizzes = () => {
                         variant="dark"
                         disabled={loading}
                       />
+                    </div>
+
+                    <div className="form-group">
+                      <label>Visibility</label>
+                      <select
+                        name="visibility"
+                        value={quizInfo.visibility}
+                        onChange={handleQuizInfoChange}
+                        disabled={loading}
+                      >
+                        <option value="Premium Only">Premium Only</option>
+                        <option value="Public">Public (Free)</option>
+                      </select>
                     </div>
 
                     <div className="form-group">
@@ -826,6 +867,22 @@ const AdminQuizzes = () => {
                     <div className="quiz-card-content">
                       <p><strong>Subject:</strong> {quiz.subject || 'N/A'}</p>
                       <p><strong>Class:</strong> {quiz.class || 'All Classes'}</p>
+                      <p>
+                        <strong>Visibility:</strong>{' '}
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            fontSize: '11px',
+                            fontWeight: 'bold',
+                            background: (quiz.visibility || 'Premium Only') === 'Public' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(99, 102, 241, 0.15)',
+                            color: (quiz.visibility || 'Premium Only') === 'Public' ? '#10b981' : '#818cf8'
+                          }}
+                        >
+                          {(quiz.visibility || 'Premium Only') === 'Public' ? 'Free (Public)' : 'Premium Only'}
+                        </span>
+                      </p>
                       <p><strong>Questions:</strong> {quiz.total_questions || 0}</p>
                       <p><strong>Passing Score:</strong> {quiz.passing_score}%</p>
                       <p><strong>Time Limit:</strong> {quiz.time_limit_minutes} minutes</p>
@@ -854,6 +911,13 @@ const AdminQuizzes = () => {
                         disabled={deletingQuizId === quiz.id || loading}
                       >
                         {deletingQuizId === quiz.id ? '⏳...' : '👨‍👩‍👧‍👦 Enable All'}
+                      </button>
+                      <button
+                        className="btn-publish"
+                        onClick={() => handleToggleQuizVisibility(quiz.id, quiz.visibility || 'Premium Only')}
+                        disabled={deletingQuizId === quiz.id || loading}
+                      >
+                        {(quiz.visibility || 'Premium Only') === 'Public' ? 'Set Premium' : 'Set Free'}
                       </button>
                       {quiz.is_published ? (
                         <button

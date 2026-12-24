@@ -57,7 +57,8 @@ const StudentVideos = () => {
   const isVideoLocked = React.useCallback(
     (video) => {
       if (typeof video?.is_locked === 'boolean') return video.is_locked;
-      if (String(video?.visibility || '').trim().toLowerCase() === 'public') return false;
+      const vis = String(video?.visibility || '').trim().toLowerCase();
+      if (vis === 'public' || vis === 'free' || vis === 'public (free)') return false;
       return !subscribedList.some((s) => subjectsMatch(s, video?.subject));
     },
     [subscribedList]
@@ -553,10 +554,14 @@ const StudentVideos = () => {
                       <span className="absolute top-3 left-3 text-[10px] font-black uppercase tracking-wider bg-indigo-600/95 backdrop-blur-md text-white py-1 px-2.5 rounded-lg border border-indigo-400/20 shadow-md">
                         #{episodeNumber}
                       </span>
-                      {locked && (
+                      {locked ? (
                         <span className="absolute top-3 right-3 inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-[#101214]/90 backdrop-blur-md text-[#44EDE0] py-1 px-2.5 rounded-lg border border-[#44EDE0]/40 shadow-md">
                           <Crown className="w-3 h-3 fill-[#44EDE0]" />
                           Premium
+                        </span>
+                      ) : video.is_premium === false && (
+                        <span className="absolute top-3 right-3 inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-emerald-600/95 backdrop-blur-md text-white py-1 px-2.5 rounded-lg border border-emerald-400/30 shadow-md">
+                          Free
                         </span>
                       )}
                       <div className={`absolute inset-0 flex items-center justify-center transition-smooth ${
@@ -757,11 +762,15 @@ const StudentVideos = () => {
                     {video.subject === 'Social' ? 'Social Studies' : video.subject}
                   </span>
 
-                  {/* Premium Crown Tag when locked */}
-                  {locked && (
+                  {/* Premium Crown / Free Tag */}
+                  {locked ? (
                     <span className="absolute top-3 right-3 inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-[#101214]/90 backdrop-blur-md text-[#44EDE0] py-1 px-2.5 rounded-lg border border-[#44EDE0]/40 shadow-md">
                       <Crown className="w-3 h-3 fill-[#44EDE0]" />
                       Premium
+                    </span>
+                  ) : video.is_premium === false && (
+                    <span className="absolute top-3 right-3 inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-emerald-600/95 backdrop-blur-md text-white py-1 px-2.5 rounded-lg border border-emerald-400/30 shadow-md">
+                      Free
                     </span>
                   )}
 

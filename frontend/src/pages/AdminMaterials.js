@@ -18,7 +18,8 @@ const AdminMaterials = () => {
     google_drive_url: '',
     file_type: 'pdf',
     class: [],
-    subject: ''
+    subject: '',
+    visibility: 'Premium Only'
   });
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
@@ -87,7 +88,8 @@ const AdminMaterials = () => {
         google_drive_url: '',
         file_type: 'pdf',
         class: [],
-        subject: ''
+        subject: '',
+        visibility: 'Premium Only'
       });
       setShowForm(false);
       fetchMaterials();
@@ -116,7 +118,37 @@ const AdminMaterials = () => {
         setMessage(currentStatus ? 'Material unpublished!' : 'Material published!');
         fetchMaterials();
       } else {
-        setMessage('Failed to update material');
+        const errData = await response.json().catch(() => ({}));
+        setMessage(errData.error || 'Failed to update material');
+      }
+    } catch (error) {
+      setMessage('Error: ' + error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleToggleVisibility = async (materialId, currentVisibility) => {
+    const nextVisibility = currentVisibility === 'Public' ? 'Premium Only' : 'Public';
+    setLoading(true);
+    try {
+      const response = await fetch(`${getApiUrl()}/materials/${materialId}`, {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('token')}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          visibility: nextVisibility
+        })
+      });
+
+      if (response.ok) {
+        setMessage(`Material set to ${nextVisibility === 'Public' ? 'Free (Public)' : 'Premium Only'}!`);
+        fetchMaterials();
+      } else {
+        const errData = await response.json().catch(() => ({}));
+        setMessage(errData.error || 'Failed to update visibility');
       }
     } catch (error) {
       setMessage('Error: ' + error.message);
@@ -254,6 +286,19 @@ const AdminMaterials = () => {
               </select>
             </div>
 
+            <div className="form-group">
+              <label>Visibility</label>
+              <select
+                name="visibility"
+                value={formData.visibility}
+                onChange={handleChange}
+                disabled={loading}
+              >
+                <option value="Premium Only">Premium Only</option>
+                <option value="Public">Public (Free)</option>
+              </select>
+            </div>
+
             <button type="submit" disabled={loading} className="btn-submit">
               {loading ? 'Uploading...' : 'Upload Material'}
             </button>
@@ -279,6 +324,21 @@ const AdminMaterials = () => {
                       <span className={`status ${material.is_published ? 'published' : 'draft'}`}>
                         {material.is_published ? '✓ Published' : '⏳ Draft'}
                       </span>
+                      <span
+                        className="visibility-badge"
+                        style={{
+                          display: 'inline-block',
+                          padding: '4px 8px',
+                          borderRadius: '6px',
+                          fontSize: '11px',
+                          fontWeight: 'bold',
+                          marginLeft: '8px',
+                          background: (material.visibility || 'Premium Only') === 'Public' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(99, 102, 241, 0.15)',
+                          color: (material.visibility || 'Premium Only') === 'Public' ? '#10b981' : '#818cf8'
+                        }}
+                      >
+                        {(material.visibility || 'Premium Only') === 'Public' ? 'Free (Public)' : 'Premium Only'}
+                      </span>
                     </div>
                   </div>
                   <div className="material-actions">
@@ -288,6 +348,13 @@ const AdminMaterials = () => {
                       className="btn-action btn-publish"
                     >
                       View
+                    </button>
+                    <button
+                      onClick={() => handleToggleVisibility(material.id, material.visibility || 'Premium Only')}
+                      disabled={loading}
+                      className="btn-action btn-publish"
+                    >
+                      {(material.visibility || 'Premium Only') === 'Public' ? 'Set Premium' : 'Set Free'}
                     </button>
                     <button
                       onClick={() => handlePublish(material.id, material.is_published)}

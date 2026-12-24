@@ -54,7 +54,8 @@ const StudentMaterials = () => {
 
   const isMaterialLocked = (material) => {
     if (typeof material?.is_locked === 'boolean') return material.is_locked;
-    if (String(material?.visibility || '').trim().toLowerCase() === 'public') return false;
+    const vis = String(material?.visibility || '').trim().toLowerCase();
+    if (vis === 'public' || vis === 'free' || vis === 'public (free)') return false;
     return !isSubjectSubscribed(material?.subject);
   };
 
@@ -382,6 +383,10 @@ const StudentMaterials = () => {
                       <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-[#101214] text-[#44EDE0] py-1 px-2 rounded-lg border border-[#44EDE0]/40 shrink-0">
                         <Crown className="w-3 h-3 fill-[#44EDE0]" />
                         Premium
+                      </span>
+                    ) : material.is_premium === false ? (
+                      <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 py-1 px-2 rounded-lg border border-emerald-200 dark:border-emerald-900/50 shrink-0">
+                        Free
                       </span>
                     ) : (
                       <span className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase shrink-0">

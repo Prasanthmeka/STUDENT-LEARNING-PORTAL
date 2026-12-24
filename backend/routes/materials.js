@@ -14,8 +14,26 @@ const {
 
 const router = express.Router();
 
+function normalizeVisibility(visibility) {
+  const norm = String(visibility || '').trim().toLowerCase();
+  if (norm === 'public' || norm === 'free' || norm === 'public (free)') {
+    return 'Public';
+  }
+  return 'Premium Only';
+}
+
 function isMaterialPublic(material) {
-  return String(material?.visibility || '').trim().toLowerCase() === 'public';
+  return normalizeVisibility(material?.visibility) === 'Public';
+}
+
+function isMissingVisibilityColumnError(error) {
+  if (!error) return false;
+  const msg = String(error.message || '').toLowerCase();
+  const code = String(error.code || '');
+  return (
+    ((code === 'PGRST204' || code === '42703') && msg.includes('visibility')) ||
+    (msg.includes('visibility') && (msg.includes('column') || msg.includes('schema cache')))
+  );
 }
 
 function subjectsMatch(a, b) {
@@ -48,7 +66,7 @@ function redactLockedMaterialForStudent(material) {
     subject: material.subject,
     class: material.class,
     is_published: material.is_published,
-    visibility: material.visibility || 'Premium Only',
+    visibility: normalizeVisibility(material.visibility),
     is_premium: true,
     is_locked: true,
     created_at: material.created_at,
@@ -58,18 +76,22 @@ function redactLockedMaterialForStudent(material) {
 
 function markUnlockedMaterialForStudent(material) {
   const sanitized = sanitizeMaterialForStudent(material);
+  const visibility = normalizeVisibility(material?.visibility);
   return {
     ...sanitized,
-    visibility: material?.visibility || 'Premium Only',
-    is_premium: !isMaterialPublic(material),
+    visibility,
+    is_premium: visibility !== 'Public',
     is_locked: false
   };
 }
 
 function decorateMaterialForAdmin(material) {
   if (!material) return material;
+  const visibility = normalizeVisibility(material.visibility);
   return {
     ...material,
+    visibility,
+    is_premium: visibility !== 'Public',
     google_drive_url: material.github_url,
     source_type: isGoogleDriveUrl(material.github_url) ? 'google_drive' : 'external'
   };
@@ -139,7 +161,8 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
       file_type,
       subject,
       class: materialClass,
-      classes
+      classes,
+      visibility
     } = req.body;
 
     const rawUrl = (google_drive_url || drive_url || material_url || github_url || '').trim();
@@ -161,6 +184,7 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
     }
 
     const normalizedClass = normalizeClassSelection(classes ?? materialClass);
+    const normalizedVisibility = normalizeVisibility(visibility);
     subject = normalizeSubject(subject);
 
     const safeFileName = (file_name && file_name.trim())
@@ -179,6 +203,7 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
           file_type: file_type || 'pdf',
           subject,
           class: normalizedClass,
+          visibility: normalizedVisibility,
           uploaded_by: req.user.id,
           is_published: true
         }
@@ -186,6 +211,11 @@ router.post('/', authenticateToken, authorizeRole(['admin']), async (req, res) =
       .select();
 
     if (error) {
+      if (isMissingVisibilityColumnError(error)) {
+        return res.status(400).json({
+          error: "Database column 'study_materials.visibility' is missing. Run this SQL in Supabase SQL Editor: ALTER TABLE study_materials ADD COLUMN IF NOT EXISTS visibility VARCHAR(50) DEFAULT 'Premium Only';"
+        });
+      }
       return res.status(400).json({ error: error.message });
     }
 
@@ -407,6 +437,7 @@ router.put('/:id', authenticateToken, authorizeRole(['admin']), async (req, res)
       title,
       description,
       is_published,
+      visibility,
       class: materialClass,
       classes,
       google_drive_url,
@@ -420,6 +451,7 @@ router.put('/:id', authenticateToken, authorizeRole(['admin']), async (req, res)
     if (title !== undefined) updatePayload.title = title;
     if (description !== undefined) updatePayload.description = description;
     if (is_published !== undefined) updatePayload.is_published = is_published;
+    if (visibility !== undefined) updatePayload.visibility = normalizeVisibility(visibility);
     if (classes !== undefined || materialClass !== undefined) {
       updatePayload.class = normalizeClassSelection(classes ?? materialClass);
     }
@@ -451,6 +483,11 @@ router.put('/:id', authenticateToken, authorizeRole(['admin']), async (req, res)
       .select();
 
     if (error) {
+      if (isMissingVisibilityColumnError(error)) {
+        return res.status(400).json({
+          error: "Database column 'study_materials.visibility' is missing. Run this SQL in Supabase SQL Editor: ALTER TABLE study_materials ADD COLUMN IF NOT EXISTS visibility VARCHAR(50) DEFAULT 'Premium Only';"
+        });
+      }
       return res.status(400).json({ error: error.message });
     }
 

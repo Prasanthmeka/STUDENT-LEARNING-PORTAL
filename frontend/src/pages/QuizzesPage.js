@@ -58,7 +58,8 @@ const QuizzesPage = () => {
   const isQuizLocked = (quiz) => {
     if (loginType === 'quiz') return false;
     if (typeof quiz?.is_locked === 'boolean') return quiz.is_locked;
-    if (String(quiz?.visibility || '').trim().toLowerCase() === 'public') return false;
+    const vis = String(quiz?.visibility || '').trim().toLowerCase();
+    if (vis === 'public' || vis === 'free' || vis === 'public (free)') return false;
     return !isSubjectSubscribed(quiz?.subject);
   };
 
@@ -370,10 +371,14 @@ const QuizzesPage = () => {
                     <span className="text-[9px] font-extrabold uppercase tracking-wider bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/50 text-indigo-500 dark:text-indigo-400 px-2 py-0.5 rounded-md">
                       {quiz.subject === 'Social' ? 'Social Studies' : quiz.subject}
                     </span>
-                    {locked && (
+                    {locked ? (
                       <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-[#101214] text-[#44EDE0] px-2 py-0.5 rounded-md border border-[#44EDE0]/40">
                         <Crown className="w-2.5 h-2.5 fill-[#44EDE0]" />
                         Premium
+                      </span>
+                    ) : quiz.is_premium === false && (
+                      <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/50 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded-md">
+                        Free
                       </span>
                     )}
                     {quiz.is_competitive && (

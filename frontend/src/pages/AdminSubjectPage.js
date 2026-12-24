@@ -360,7 +360,8 @@ const AdminSubjectPage = () => {
             status: q.is_published ? 'Active' : 'Draft',
             chapter: q.chapter || '1',
             difficulty: q.difficulty || 'Medium',
-            class: q.class || 'All Classes'
+            class: q.class || 'All Classes',
+            visibility: q.visibility || 'Premium Only'
           };
         }));
         setQuizzes(mappedQuizzes);
@@ -518,7 +519,7 @@ const AdminSubjectPage = () => {
             type: v.video_type === 'live' ? 'Live' : 'Recorded',
             url: v.video_type === 'live' ? v.live_stream_url : v.youtube_url,
             thumbnail_url: v.thumbnail_url,
-            visibility: 'Premium Only',
+            visibility: v.visibility || 'Premium Only',
             chapter: '1',
             class: v.class || 'All Classes',
             description: meta.cleanDescription || v.description || 'No description provided.',
@@ -577,6 +578,54 @@ const AdminSubjectPage = () => {
     }
   };
 
+  const handleToggleVideoVisibility = async (video) => {
+    const currentVisibility = video.visibility || 'Premium Only';
+    const nextVisibility = currentVisibility === 'Public' ? 'Premium Only' : 'Public';
+    try {
+      const response = await fetch(`${getApiUrl()}/videos/${video.id}`, {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('token')}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          visibility: nextVisibility
+        })
+      });
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to update video visibility');
+      }
+      loadRealVideos();
+    } catch (error) {
+      alert('Error updating visibility: ' + error.message);
+    }
+  };
+
+  const handleToggleQuizVisibility = async (quiz) => {
+    const currentVisibility = quiz.visibility || 'Premium Only';
+    const nextVisibility = currentVisibility === 'Public' ? 'Premium Only' : 'Public';
+    try {
+      const response = await fetch(`${getApiUrl()}/quizzes/${quiz.id}/visibility`, {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('token')}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          visibility: nextVisibility
+        })
+      });
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to update quiz visibility');
+      }
+      loadRealQuizzes();
+    } catch (error) {
+      alert('Error updating visibility: ' + error.message);
+    }
+  };
+
   const handleDeleteVideo = async (videoId) => {
     if (!window.confirm('Are you sure you want to delete this video? This action cannot be undone.')) {
       return;
@@ -617,7 +666,7 @@ const AdminSubjectPage = () => {
           type: m.file_type || 'PDF',
           file_type: m.file_type || 'pdf',
           subject: m.subject,
-          visibility: 'Premium Only',
+          visibility: m.visibility || 'Premium Only',
           chapter: '1',
           class: m.class || 'All Classes',
           downloads: 0
@@ -626,6 +675,30 @@ const AdminSubjectPage = () => {
       }
     } catch (err) {
       console.error('Error fetching backend materials:', err);
+    }
+  };
+
+  const handleToggleMaterialVisibility = async (material) => {
+    const currentVisibility = material.visibility || 'Premium Only';
+    const nextVisibility = currentVisibility === 'Public' ? 'Premium Only' : 'Public';
+    try {
+      const response = await fetch(`${getApiUrl()}/materials/${material.id}`, {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('token')}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          visibility: nextVisibility
+        })
+      });
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to update material visibility');
+      }
+      loadRealMaterials();
+    } catch (error) {
+      alert('Error updating visibility: ' + error.message);
     }
   };
 
@@ -805,7 +878,7 @@ const AdminSubjectPage = () => {
   const filteredVideos = tableSourceVideos.filter(vid => {
     const matchesSearch = vid.title.toLowerCase().includes(videoSearch.toLowerCase());
     const matchesType = videoTypeFilter === 'All' || vid.type === videoTypeFilter;
-    const matchesVis = videoVisFilter === 'All' || vid.title.toLowerCase().includes(videoVisFilter.toLowerCase()) || (videoVisFilter === 'Premium Only' && vid.title.includes('Premium')) || (videoVisFilter === 'Public' && !vid.title.includes('Premium'));
+    const matchesVis = videoVisFilter === 'All' || (vid.visibility || 'Premium Only') === videoVisFilter;
     return matchesSearch && matchesType && matchesVis;
   });
   const totalVideoPages = Math.max(1, Math.ceil(filteredVideos.length / 5));
@@ -823,7 +896,7 @@ const AdminSubjectPage = () => {
   const filteredMaterials = materials.filter(mat => {
     const matchesSearch = mat.title.toLowerCase().includes(materialSearch.toLowerCase());
     const matchesType = materialTypeFilter === 'All' || mat.title.toLowerCase().includes(materialTypeFilter.toLowerCase());
-    const matchesVis = materialVisFilter === 'All' || mat.title.toLowerCase().includes(materialVisFilter.toLowerCase()) || (materialVisFilter === 'Premium Only' && mat.title.includes('Premium')) || (materialVisFilter === 'Public' && !mat.title.includes('Premium'));
+    const matchesVis = materialVisFilter === 'All' || (mat.visibility || 'Premium Only') === materialVisFilter;
     return matchesSearch && matchesType && matchesVis;
   });
   const totalMaterialPages = Math.max(1, Math.ceil(filteredMaterials.length / 5));
@@ -891,6 +964,7 @@ const AdminSubjectPage = () => {
           class: formatClassSelection(videoClasses),
           youtube_url: videoUrl,
           subject: currentSubject,
+          visibility: videoVisibility,
           is_published: true
         })
       });
@@ -903,6 +977,7 @@ const AdminSubjectPage = () => {
         setVideoDescription('');
         setVideoDuration('45 mins');
         setVideoChapter('');
+        setVideoVisibility('Premium Only');
         setThumbnailFile(null);
         // Reload real videos list
         loadRealVideos();
@@ -945,6 +1020,7 @@ const AdminSubjectPage = () => {
           file_type: 'pdf',
           class: formatClassSelection(materialClasses),
           subject: currentSubject,
+          visibility: materialVisibility,
           is_published: true
         })
       });
@@ -956,6 +1032,7 @@ const AdminSubjectPage = () => {
         setMaterialDescription('');
         setMaterialChapter('');
         setMaterialDriveUrl('');
+        setMaterialVisibility('Premium Only');
         // Reload real materials list
         loadRealMaterials();
       } else {
@@ -2305,14 +2382,18 @@ const AdminSubjectPage = () => {
                             </td>
                             <td className="py-3.5 px-6 font-mono font-bold text-slate-600 dark:text-slate-400">{vid.duration}</td>
                             <td className="py-3.5 px-6 font-semibold">
-                              <span className={`inline-block px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider text-center w-24
+                              <button
+                                type="button"
+                                onClick={() => handleToggleVideoVisibility(vid)}
+                                title="Click to toggle Free / Premium"
+                                className={`inline-block px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider text-center whitespace-nowrap transition-opacity hover:opacity-80 cursor-pointer
                                 ${(vid.visibility || 'Premium Only') === 'Public' 
                                   ? 'bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-450 border border-emerald-100 dark:border-emerald-900/30' 
                                   : 'bg-indigo-50 dark:bg-indigo-950/20 text-indigo-655 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/30'
                                 }`}
                               >
-                                {vid.visibility || 'Premium Only'}
-                              </span>
+                                {(vid.visibility || 'Premium Only') === 'Public' ? 'Free (Public)' : 'Premium Only'}
+                              </button>
                             </td>
                             <td className="py-3.5 px-6 text-slate-550 dark:text-slate-455 font-mono truncate max-w-[150px]">{vid.url}</td>
                             <td className="py-3.5 px-6 text-center">
@@ -2461,6 +2542,7 @@ const AdminSubjectPage = () => {
                         <th className="py-4 px-6 font-extrabold">Duration Limit</th>
                         <th className="py-4 px-6 font-extrabold">Student Attempts</th>
                         <th className="py-4 px-6 font-extrabold">Average Pass Rate</th>
+                        <th className="py-4 px-6 font-extrabold">Visibility</th>
                         <th className="py-4 px-6 font-extrabold">Status</th>
                         <th className="py-4 px-6 font-extrabold text-center">Actions</th>
                       </tr>
@@ -2490,6 +2572,20 @@ const AdminSubjectPage = () => {
                             <td className="py-3.5 px-6 font-mono font-semibold">{qz.limit}</td>
                             <td className="py-3.5 px-6 font-mono font-semibold">{qz.attempts || 0} attempts</td>
                             <td className="py-3.5 px-6 text-emerald-555 font-mono font-bold">{qz.passRate || '80%'}</td>
+                            <td className="py-3.5 px-6 font-semibold">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleQuizVisibility(qz)}
+                                title="Click to toggle Free / Premium"
+                                className={`inline-block px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider text-center whitespace-nowrap transition-opacity hover:opacity-80 cursor-pointer
+                                ${(qz.visibility || 'Premium Only') === 'Public'
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-450 border border-emerald-100 dark:border-emerald-900/30'
+                                  : 'bg-indigo-50 dark:bg-indigo-950/20 text-indigo-655 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/30'
+                                }`}
+                              >
+                                {(qz.visibility || 'Premium Only') === 'Public' ? 'Free (Public)' : 'Premium Only'}
+                              </button>
+                            </td>
                             <td className="py-3.5 px-6">
                               <span className={`inline-block px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider text-center w-20
                                 ${(qz.status || 'Active').toLowerCase() === 'active' 
@@ -2522,7 +2618,7 @@ const AdminSubjectPage = () => {
                         ))
                       ) : (
                         <tr>
-                          <td colSpan="7" className="py-12 text-center text-slate-400 dark:text-slate-500 font-semibold bg-slate-50/10">
+                          <td colSpan="8" className="py-12 text-center text-slate-400 dark:text-slate-500 font-semibold bg-slate-50/10">
                             <span>No exam quizzes found matching current filters.</span>
                           </td>
                         </tr>
@@ -2681,14 +2777,18 @@ const AdminSubjectPage = () => {
                             </td>
                             <td className="py-3.5 px-6 text-slate-550 dark:text-slate-400 font-semibold">{mat.type || 'PDF'}</td>
                             <td className="py-3.5 px-6 font-semibold">
-                              <span className={`inline-block px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider text-center w-24
+                              <button
+                                type="button"
+                                onClick={() => handleToggleMaterialVisibility(mat)}
+                                title="Click to toggle Free / Premium"
+                                className={`inline-block px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider text-center whitespace-nowrap transition-opacity hover:opacity-80 cursor-pointer
                                 ${(mat.visibility || 'Premium Only') === 'Public' 
                                   ? 'bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-450 border border-emerald-100 dark:border-emerald-900/30' 
                                   : 'bg-indigo-50 dark:bg-indigo-950/20 text-indigo-650 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/30'
                                 }`}
                               >
-                                {mat.visibility || 'Premium Only'}
-                              </span>
+                                {(mat.visibility || 'Premium Only') === 'Public' ? 'Free (Public)' : 'Premium Only'}
+                              </button>
                             </td>
                             <td className="py-3.5 px-6 text-center">
                               <div className="flex items-center justify-center gap-2">
