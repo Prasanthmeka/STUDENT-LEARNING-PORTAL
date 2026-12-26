@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import AdminLayout from '../layouts/AdminLayout';
-import { analyticsAPI, userAPI, videoAPI, getApiUrl } from '../services/api';
+import { analyticsAPI, userAPI, videoAPI, liveClassAPI, getApiUrl } from '../services/api';
 import { 
   GraduationCap, 
   Crown, 
@@ -23,13 +23,15 @@ import {
   Video,
   ListVideo,
   ArrowLeft,
-  Layers
+  Layers,
+  Radio
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import CustomSelect from '../components/dashboard/CustomSelect';
 import MultiClassSelect, { formatClassSelection } from '../components/dashboard/MultiClassSelect';
 import RichQuizContent from '../components/RichQuizContent';
 import PlaylistImportPanel from '../components/video/PlaylistImportPanel';
+import SubjectLiveClassPanel from '../components/dashboard/SubjectLiveClassPanel';
 import MaterialViewerModal from '../components/MaterialViewerModal';
 import { validateGoogleDriveUrl } from '../utils/driveHelper';
 import { formatSubmissionDate } from '../utils/dateHelper';
@@ -172,11 +174,11 @@ const AdminSubjectPage = () => {
   // Core Layout States
   const initialTabParam = searchParams.get('tab');
   const [activeTab, setActiveTab] = useState(
-    ['inventory', 'videos', 'quizzes', 'materials'].includes(initialTabParam) ? initialTabParam : 'inventory'
+    ['inventory', 'videos', 'quizzes', 'materials', 'live'].includes(initialTabParam) ? initialTabParam : 'inventory'
   );
   useEffect(() => {
     const tabParam = searchParams.get('tab');
-    if (['inventory', 'videos', 'quizzes', 'materials'].includes(tabParam)) {
+    if (['inventory', 'videos', 'quizzes', 'materials', 'live'].includes(tabParam)) {
       setActiveTab(tabParam);
     }
   }, [searchParams]);
@@ -214,6 +216,7 @@ const AdminSubjectPage = () => {
   const [videos, setVideos] = useState([]);
   const [quizzes, setQuizzes] = useState([]);
   const [materials, setMaterials] = useState([]);
+  const [liveClassActiveCount, setLiveClassActiveCount] = useState(0);
 
   // Reusable Modals States
   const [isAddVideoOpen, setIsAddVideoOpen] = useState(false);
@@ -755,10 +758,17 @@ const AdminSubjectPage = () => {
 
     loadStudents();
 
-    // Fetch quizzes, videos, and materials from database instead of mock
+    // Fetch quizzes, videos, materials, and live classes from database instead of mock
     loadRealQuizzes();
     loadRealVideos();
     loadRealMaterials();
+    liveClassAPI
+      .getLiveClasses(currentSubject)
+      .then((res) => {
+        const list = res.data?.liveClasses || [];
+        setLiveClassActiveCount(list.filter((item) => item.is_published).length);
+      })
+      .catch(() => setLiveClassActiveCount(0));
   }, [currentSubject, isValid, navigate]);
 
   // Subject overall summaries
@@ -1637,6 +1647,29 @@ const AdminSubjectPage = () => {
               >
                 Manage Users
               </button>
+            </div>
+
+            {/* Quick Action 6: Live Class (Google Meet) */}
+            <div className="bg-white dark:bg-[#0f172a]/90 border border-rose-200/80 dark:border-rose-900/40 shadow-saas hover:shadow-lg transition-all duration-300 p-4 rounded-2xl flex flex-col justify-between hover:-translate-y-0.5 group relative">
+              {liveClassActiveCount > 0 && (
+                <span className="absolute top-3 right-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-600 text-[9px] font-black uppercase tracking-wider">
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                  Live
+                </span>
+              )}
+              <div className="space-y-1">
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-rose-500 to-red-600 text-white flex items-center justify-center shadow-md">
+                  <Radio className="w-4 h-4" />
+                </div>
+                <h4 className="text-xs font-bold text-slate-800 dark:text-white mt-2 group-hover:text-rose-500 transition-colors duration-205">Live Class</h4>
+                <p className="text-[9px] text-slate-400 dark:text-slate-500 leading-normal">Set Google Meet live class link</p>
+              </div>
+              <button 
+                onClick={() => setActiveTab('live')}
+                className="w-full mt-3 py-1.5 bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-600 hover:to-red-700 text-white text-[9px] font-black tracking-wider rounded-xl transition-all duration-200"
+              >
+                Manage Live Link
+              </button>
             </div>  </div>
 
           </div>
@@ -1651,6 +1684,7 @@ const AdminSubjectPage = () => {
             { id: 'videos', label: 'Video Lectures', icon: Play },
             { id: 'quizzes', label: 'Exam Quizzes', icon: ClipboardList },
             { id: 'materials', label: 'PDF Materials', icon: FileText },
+            { id: 'live', label: 'Live Class', icon: Radio, badgeCount: liveClassActiveCount },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -1658,18 +1692,25 @@ const AdminSubjectPage = () => {
               <button 
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative py-3.5 px-4 font-black text-xs tracking-wider flex items-center gap-2 transition-colors duration-200 ${
+                className={`relative py-3.5 px-4 font-black text-xs tracking-wider flex items-center gap-2 transition-colors duration-200 whitespace-nowrap ${
                   isActive 
-                    ? 'text-indigo-600 dark:text-indigo-400 font-extrabold' 
+                    ? tab.id === 'live'
+                      ? 'text-rose-600 dark:text-rose-400 font-extrabold'
+                      : 'text-indigo-600 dark:text-indigo-400 font-extrabold'
                     : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 <span>{tab.label}</span>
+                {tab.badgeCount > 0 && (
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                )}
                 {isActive && (
                   <motion.div 
                     layoutId="activeTabUnderline"
-                    className="absolute bottom-0 left-0 right-0 h-0.5 bg-indigo-500 dark:bg-indigo-450 rounded-full"
+                    className={`absolute bottom-0 left-0 right-0 h-0.5 rounded-full ${
+                      tab.id === 'live' ? 'bg-rose-500' : 'bg-indigo-500 dark:bg-indigo-450'
+                    }`}
                     transition={{ type: "spring", stiffness: 380, damping: 30 }}
                   />
                 )}
@@ -2857,6 +2898,21 @@ const AdminSubjectPage = () => {
                   </div>
                 </div>
               </div>
+            </motion.div>
+          )}
+
+          {/* TAB 5: SUBJECT LIVE CLASS (GOOGLE MEET) */}
+          {activeTab === 'live' && (
+            <motion.div
+              key="live"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+            >
+              <SubjectLiveClassPanel
+                subject={currentSubject}
+                onActiveCountChange={setLiveClassActiveCount}
+              />
             </motion.div>
           )}
 
