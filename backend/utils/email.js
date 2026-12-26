@@ -1,4 +1,7 @@
+const axios = require('axios');
 const nodemailer = require('nodemailer');
+
+const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
 
 const escapeHtml = (value) =>
   String(value || '')
@@ -7,6 +10,28 @@ const escapeHtml = (value) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+
+const parseFromAddress = (rawFrom) => {
+  const fallbackEmail = process.env.SMTP_USER || 'noreply@learnoqube.com';
+  const raw = String(rawFrom || '').trim();
+  const match = raw.match(/^(?:"?([^"]*)"?\s*)?<([^>]+)>$/);
+  if (match) {
+    return {
+      name: (match[1] || 'LearnoQube Portal').trim(),
+      email: match[2].trim(),
+    };
+  }
+  if (raw.includes('@')) {
+    return {
+      name: 'LearnoQube Portal',
+      email: raw,
+    };
+  }
+  return {
+    name: 'LearnoQube Portal',
+    email: fallbackEmail,
+  };
+};
 
 const createTransporter = async () => {
   const isSmtpConfigured = Boolean(
@@ -27,7 +52,7 @@ const createTransporter = async () => {
     return { transporter, isSmtpConfigured };
   }
 
-  console.log('✉️ No production SMTP credentials found. Initializing ethereal.email test server fallback...');
+  console.log('✉️ No production email provider configured. Initializing ethereal.email test server fallback...');
   const testAccount = await nodemailer.createTestAccount();
   const transporter = nodemailer.createTransport({
     host: 'smtp.ethereal.email',
@@ -42,6 +67,76 @@ const createTransporter = async () => {
 };
 
 /**
+ * Dispatches an email using:
+ * 1) Brevo HTTP API over HTTPS (port 443) when BREVO_API_KEY is set (works on Render Free Tier)
+ * 2) SMTP via Nodemailer when SMTP_HOST, SMTP_USER, and SMTP_PASS are set
+ * 3) Ethereal test server fallback in local development
+ */
+const sendEmailMessage = async ({ to, subject, text, html, label = 'Email', devOtp }) => {
+  const rawFrom = process.env.EMAIL_FROM || '"LearnoQube Portal" <noreply@learnoqube.com>';
+
+  if (process.env.BREVO_API_KEY) {
+    const sender = parseFromAddress(rawFrom);
+    const payload = {
+      sender,
+      to: [{ email: to }],
+      subject,
+      htmlContent: html,
+      ...(text ? { textContent: text } : {}),
+    };
+
+    try {
+      const response = await axios.post(BREVO_API_URL, payload, {
+        headers: {
+          'api-key': process.env.BREVO_API_KEY.trim(),
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        timeout: 15000,
+      });
+      const messageId = response.data?.messageId || 'accepted';
+      console.log(`✉️ ${label} dispatched via Brevo HTTP API: id=${messageId} to=${to}`);
+      return { info: response.data, isTestMode: false, provider: 'brevo' };
+    } catch (apiErr) {
+      const status = apiErr.response?.status;
+      const details = apiErr.response?.data?.message || apiErr.message;
+      throw new Error(`Brevo API error${status ? ` (${status})` : ''}: ${details}`);
+    }
+  }
+
+  const { transporter, isSmtpConfigured } = await createTransporter();
+  const mailOptions = {
+    from: rawFrom,
+    to,
+    subject,
+    ...(text ? { text } : {}),
+    html,
+  };
+
+  const info = await transporter.sendMail(mailOptions);
+  console.log(
+    `✉️ ${label} dispatched via ${isSmtpConfigured ? 'SMTP' : 'Ethereal'}: id=${info.messageId} accepted=${JSON.stringify(info.accepted)} rejected=${JSON.stringify(info.rejected)} response=${info.response}`
+  );
+
+  if (Array.isArray(info.rejected) && info.rejected.length > 0 && (!info.accepted || info.accepted.length === 0)) {
+    throw new Error(`SMTP server rejected recipient: ${to}`);
+  }
+
+  if (!isSmtpConfigured) {
+    const previewUrl = nodemailer.getTestMessageUrl(info);
+    console.log('------------------------------------------------------------');
+    console.log('✉️ LOCAL DEVELOPMENT TESTING DETECTED (Simulated Ethereal)');
+    if (devOtp) {
+      console.log(`✉️ Verification OTP for ${to}: ${devOtp}`);
+    }
+    console.log(`✉️ Preview email in browser:\n${previewUrl}`);
+    console.log('------------------------------------------------------------');
+  }
+
+  return { info, isTestMode: !isSmtpConfigured, provider: isSmtpConfigured ? 'smtp' : 'ethereal' };
+};
+
+/**
  * Sends a 6-digit email verification OTP to a prospective student.
  *
  * @param {string} toEmail - Student's normalized email address
@@ -50,7 +145,6 @@ const createTransporter = async () => {
  */
 const sendOtpEmail = async (toEmail, otp, fullName = '') => {
   try {
-    const { transporter, isSmtpConfigured } = await createTransporter();
     const safeName = escapeHtml(fullName.trim() || 'Student');
     const safeEmail = escapeHtml(toEmail);
     const safeOtp = escapeHtml(otp);
@@ -92,33 +186,14 @@ const sendOtpEmail = async (toEmail, otp, fullName = '') => {
     </html>
     `;
 
-    const mailOptions = {
-      from: process.env.EMAIL_FROM || '"LearnoQube Portal" <noreply@learnoqube.com>',
+    return await sendEmailMessage({
       to: toEmail,
       subject: `${safeOtp} is your LearnoQube verification code`,
       text: `Hi ${fullName.trim() || 'Student'},\n\nYour LearnoQube 6-digit verification code is: ${otp}\n\nThis code expires in 10 minutes. Do not share it with anyone.\nIf you did not request this code, you can safely ignore this email.`,
       html: otpHtml,
-    };
-
-    const info = await transporter.sendMail(mailOptions);
-    console.log(
-      `✉️ OTP verification email dispatched: id=${info.messageId} accepted=${JSON.stringify(info.accepted)} rejected=${JSON.stringify(info.rejected)} response=${info.response}`
-    );
-
-    if (Array.isArray(info.rejected) && info.rejected.length > 0 && (!info.accepted || info.accepted.length === 0)) {
-      throw new Error(`SMTP server rejected recipient: ${toEmail}`);
-    }
-
-    if (!isSmtpConfigured) {
-      const previewUrl = nodemailer.getTestMessageUrl(info);
-      console.log('------------------------------------------------------------');
-      console.log('✉️ LOCAL DEVELOPMENT TESTING DETECTED (Simulated Ethereal)');
-      console.log(`✉️ Verification OTP for ${toEmail}: ${otp}`);
-      console.log(`✉️ Preview OTP email in browser:\n${previewUrl}`);
-      console.log('------------------------------------------------------------');
-    }
-
-    return { info, isTestMode: !isSmtpConfigured };
+      label: 'OTP verification email',
+      devOtp: otp,
+    });
   } catch (err) {
     console.error('❌ Failed to dispatch OTP verification email:', err);
     throw err;
@@ -133,7 +208,6 @@ const sendOtpEmail = async (toEmail, otp, fullName = '') => {
  */
 const sendWelcomeEmail = async (toEmail, fullName) => {
   try {
-    const { transporter, isSmtpConfigured } = await createTransporter();
     const safeName = escapeHtml(fullName);
     const safeEmail = escapeHtml(toEmail);
     const loginUrl = `${(process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '')}/login`;
@@ -374,23 +448,13 @@ const sendWelcomeEmail = async (toEmail, fullName) => {
     </html>
     `;
 
-    const mailOptions = {
-      from: process.env.EMAIL_FROM || '"LearnoQube Portal" <noreply@learnoqube.com>',
+    const { info } = await sendEmailMessage({
       to: toEmail,
       subject: 'Welcome to LearnoQube! 🚀 Student Portal Activation',
+      text: `Welcome aboard, ${fullName}! Your LearnoQube student account has been registered successfully. Log in here: ${loginUrl}`,
       html: welcomeHtml,
-    };
-
-    const info = await transporter.sendMail(mailOptions);
-    console.log(`✉️ Success! Student welcome email dispatched successfully: ${info.messageId}`);
-    
-    if (!isSmtpConfigured) {
-      const previewUrl = nodemailer.getTestMessageUrl(info);
-      console.log('------------------------------------------------------------');
-      console.log('✉️ LOCAL DEVELOPMENT TESTING DETECTED (Simulated Ethereal)');
-      console.log(`✉️ Click here to preview welcome email in browser:\n${previewUrl}`);
-      console.log('------------------------------------------------------------');
-    }
+      label: 'Student welcome email',
+    });
     return info;
   } catch (err) {
     console.error('❌ Failed to dispatch student welcome email:', err);
