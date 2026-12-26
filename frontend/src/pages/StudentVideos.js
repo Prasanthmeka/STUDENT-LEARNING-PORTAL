@@ -17,13 +17,16 @@ import {
   ChevronRight,
   Layers,
   Lock,
-  Crown
+  Crown,
+  ExternalLink
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import {
   getPlaylistMetaFromVideo,
   getYoutubeThumbnail
 } from '../utils/youtubeHelper';
+import { getSafeGoogleMeetUrl } from '../utils/googleMeetHelper';
+import LiveClassBanner from '../components/dashboard/LiveClassBanner';
 import SubscriptionPaywallModal from '../components/subscription/SubscriptionPaywallModal';
 
 const ALL_SUBJECTS = ['Telugu', 'Hindi', 'English', 'Maths', 'Physics', 'Chemistry', 'Biology', 'Social'];
@@ -70,7 +73,10 @@ const StudentVideos = () => {
   const [videos, setVideos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedType, setSelectedType] = useState('all');
+  const [selectedType, setSelectedType] = useState(() => {
+    const typeParam = (searchParams.get('type') || '').toLowerCase();
+    return ['recorded', 'live'].includes(typeParam) ? typeParam : 'all';
+  });
   const [selectedPlaylist, setSelectedPlaylist] = useState(() => searchParams.get('playlist') || 'All');
   const [selectedSubject, setSelectedSubject] = useState(() => {
     const subjectParam = searchParams.get('subject');
@@ -100,7 +106,7 @@ const StudentVideos = () => {
       const allowed = ['TELUGU', 'HINDI', 'ENGLISH', 'SOCIAL', 'PHYSICS', 'CHEMISTRY', 'MATHS', 'BIOLOGY', 'SOCIAL STUDIES'];
 
       const filteredRaw = (response.data || [])
-        .filter((v) => allowed.includes(v.subject?.toUpperCase()))
+        .filter((v) => v.video_type === 'live' || allowed.includes(v.subject?.toUpperCase()))
         .map((v) => {
           const meta = getPlaylistMetaFromVideo(v);
           const playlistKey = meta.playlistId
@@ -268,6 +274,13 @@ const StudentVideos = () => {
       setPaywallVideo(video);
       return;
     }
+    if (video.video_type === 'live') {
+      const safeMeetUrl = getSafeGoogleMeetUrl(video.live_stream_url);
+      if (safeMeetUrl) {
+        window.open(safeMeetUrl, '_blank', 'noopener,noreferrer');
+        return;
+      }
+    }
     const backTo = activePlaylist
       ? `/student/videos?playlist=${encodeURIComponent(activePlaylist.key)}`
       : '/student/videos';
@@ -331,6 +344,13 @@ const StudentVideos = () => {
         subtitle="Stream dynamic subject tutorials, view archived lectures, or join active interactive rooms."
         parentLabel="Dashboard"
         parentPath="/student/dashboard"
+      />
+
+      {/* Active Subject Google Meet Live Class Banner */}
+      <LiveClassBanner
+        subject={selectedSubject}
+        className="mb-6"
+        onUnlockClick={(item) => setPaywallVideo(item)}
       />
 
       {/* Toolbar / Search / Filter section */}
@@ -759,7 +779,7 @@ const StudentVideos = () => {
                   />
                   {/* Subject Tag */}
                   <span className="absolute top-3 left-3 text-[9px] font-extrabold uppercase tracking-wider bg-indigo-600/90 backdrop-blur-md text-white py-1 px-2.5 rounded-lg border border-indigo-500/20 shadow-md">
-                    {video.subject === 'Social' ? 'Social Studies' : video.subject}
+                    {video.subject ? (video.subject === 'Social' ? 'Social Studies' : video.subject) : 'All Subjects'}
                   </span>
 
                   {/* Premium Crown / Free Tag */}
@@ -828,6 +848,11 @@ const StudentVideos = () => {
                       <span className="text-emerald-600 dark:text-[#44EDE0] font-extrabold inline-flex items-center gap-1">
                         <Lock className="w-3 h-3" />
                         Unlock Video
+                      </span>
+                    ) : isLive && getSafeGoogleMeetUrl(video.live_stream_url) ? (
+                      <span className="text-rose-500 font-extrabold hover:underline inline-flex items-center gap-1">
+                        Join Meet
+                        <ExternalLink className="w-3 h-3" />
                       </span>
                     ) : (
                       <span className="text-indigo-500 dark:text-indigo-400 font-extrabold hover:underline inline-flex items-center gap-1">

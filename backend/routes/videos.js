@@ -448,8 +448,13 @@ router.get('/', authenticateToken, async (req, res) => {
       );
 
       const result = classFiltered.map((v) => {
+        const isLiveWithoutVisibility = v.video_type === 'live' && !v.visibility;
         const hasAccess =
-          isVideoPublic(v) || subscribedSubjects.some((s) => subjectsMatch(s, v.subject));
+          isLiveWithoutVisibility ||
+          isVideoPublic(v) ||
+          (v.video_type === 'live' && !v.subject
+            ? subscribedSubjects.length > 0
+            : subscribedSubjects.some((s) => subjectsMatch(s, v.subject)));
         return hasAccess
           ? markUnlockedVideoForStudent(v)
           : redactLockedVideoForStudent(v);

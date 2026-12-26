@@ -4,6 +4,7 @@ import StudentLayout from '../layouts/StudentLayout';
 import PageHeader from '../components/layout/PageHeader';
 import GoBackButton from '../components/layout/GoBackButton';
 import MaterialViewerModal from '../components/MaterialViewerModal';
+import LiveClassBanner from '../components/dashboard/LiveClassBanner';
 import { 
   FileText, 
   Search, 
@@ -221,6 +222,9 @@ const StudentMaterials = () => {
         parentLabel="Dashboard"
         parentPath="/student/dashboard"
       />
+
+      {/* Active Subject Google Meet Live Class Banner */}
+      <LiveClassBanner subject={selectedSubject} className="mb-6" />
 
       {/* Filter Toolbar */}
       <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-800 shadow-saas space-y-5 mb-8">

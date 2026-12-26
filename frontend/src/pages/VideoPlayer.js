@@ -13,13 +13,16 @@ import {
   ChevronLeft,
   ChevronRight,
   Play,
-  Lock
+  Lock,
+  ExternalLink,
+  Video
 } from 'lucide-react';
 import {
   getYoutubeId,
   getPlaylistMetaFromVideo,
   getYoutubeThumbnail
 } from '../utils/youtubeHelper';
+import { getSafeGoogleMeetUrl } from '../utils/googleMeetHelper';
 import CustomYouTubePlayer from '../components/video/CustomYouTubePlayer';
 import SubscriptionPaywallModal from '../components/subscription/SubscriptionPaywallModal';
 
@@ -222,15 +225,53 @@ const VideoPlayer = () => {
                 onNext={() => nextVideo && navigateToVideo(nextVideo.id)}
               />
             ) : video.video_type === 'live' ? (
-              <div className="text-center p-8 text-white space-y-4">
+              <div className="text-center p-8 text-white space-y-5 max-w-md mx-auto">
                 <span className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-widest bg-rose-500 text-white py-1.5 px-3.5 rounded-full shadow-md animate-pulse">
                   <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                  Live Streaming Active
+                  Live Class Active
                 </span>
-                <h3 className="text-xl font-bold font-sans">Connecting to live lecture room...</h3>
-                <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                  Live stream room url: <a href={video.live_stream_url} target="_blank" rel="noreferrer" className="text-indigo-400 underline truncate block mt-1">{video.live_stream_url || 'Zoom Link'}</a>
-                </p>
+                <div className="w-16 h-16 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center mx-auto">
+                  <Video className="w-8 h-8 text-rose-400" />
+                </div>
+                <div className="space-y-2">
+                  <h3 className="text-xl font-bold font-sans">{video.title}</h3>
+                  {video.description && (
+                    <p className="text-xs text-slate-300 leading-relaxed">{video.description}</p>
+                  )}
+                </div>
+                {(() => {
+                  const safeMeetUrl = getSafeGoogleMeetUrl(video.live_stream_url);
+                  if (safeMeetUrl) {
+                    return (
+                      <a
+                        href={safeMeetUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-2 py-3 px-6 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-black text-xs uppercase tracking-wider shadow-lg shadow-rose-500/30 transition-all"
+                      >
+                        <Video className="w-4 h-4" />
+                        Join Google Meet Live Class
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    );
+                  }
+                  if (video.live_stream_url) {
+                    return (
+                      <a
+                        href={video.live_stream_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-2 py-3 px-6 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs uppercase tracking-wider shadow-lg transition-all"
+                      >
+                        Join Live Class
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    );
+                  }
+                  return (
+                    <p className="text-xs text-slate-400">Live class link is not available yet.</p>
+                  );
+                })()}
               </div>
             ) : (
               <div className="text-center text-slate-400 p-8">

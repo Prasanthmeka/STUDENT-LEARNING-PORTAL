@@ -155,4 +155,13 @@ export const notificationAPI = {
   markAllRead: () => API.put('/notifications/mark-all-read')
 };
 
+// Live Class (Google Meet) APIs
+export const liveClassAPI = {
+  getLiveClasses: (subject) =>
+    API.get('/live-class', { params: subject && subject !== 'All' ? { subject } : undefined }),
+  createLiveClass: (data) => API.post('/live-class', data),
+  updateLiveClass: (id, data) => API.put(`/live-class/${id}`, data),
+  deleteLiveClass: (id) => API.delete(`/live-class/${id}`)
+};
+
 export default API;

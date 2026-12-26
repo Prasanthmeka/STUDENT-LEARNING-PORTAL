@@ -1,9 +1,51 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, PlayCircle } from 'lucide-react';
+import { ArrowRight, PlayCircle, Radio, ExternalLink } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { liveClassAPI } from '../../services/api';
+import { getSafeGoogleMeetUrl } from '../../utils/googleMeetHelper';
+
+const subjectsMatch = (a, b) => {
+  const aNorm = String(a || '').trim().toLowerCase();
+  const bNorm = String(b || '').trim().toLowerCase();
+  return (
+    aNorm === bNorm ||
+    ((aNorm === 'social' || aNorm === 'social studies') &&
+      (bNorm === 'social' || bNorm === 'social studies'))
+  );
+};
 
 const CoursesGrid = ({ courses = [], loading = false, searchQuery = '' }) => {
+  const [liveClasses, setLiveClasses] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    const fetchLiveClasses = async () => {
+      try {
+        const res = await liveClassAPI.getLiveClasses();
+        if (active) {
+          setLiveClasses(res.data?.liveClasses || []);
+        }
+      } catch {
+        // Ignore live class lookup failures on course grid
+      }
+    };
+    fetchLiveClasses();
+    const interval = setInterval(fetchLiveClasses, 60000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
+
+  const getLiveClassForSubject = (subject) =>
+    liveClasses.find(
+      (item) =>
+        !item.is_locked &&
+        item.subject &&
+        subjectsMatch(item.subject, subject) &&
+        getSafeGoogleMeetUrl(item.live_stream_url)
+    );
 
   const getGradientColor = (subject) => {
     const gradients = {
@@ -138,12 +180,14 @@ const CoursesGrid = ({ courses = [], loading = false, searchQuery = '' }) => {
       >
         {filteredCourses.map((course) => {
           const displaySubject = formatSubjectName(course.subject);
+          const subjectLiveClass = getLiveClassForSubject(course.subject);
+          const liveMeetUrl = subjectLiveClass ? getSafeGoogleMeetUrl(subjectLiveClass.live_stream_url) : null;
           return (
             <motion.div
               key={course.id}
               variants={cardVariants}
               whileHover={{ y: -6, boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.05)' }}
-              className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-saas overflow-hidden hover:border-slate-300 dark:hover:border-slate-700 transition-smooth flex flex-col h-[240px] group"
+              className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-saas overflow-hidden hover:border-slate-300 dark:hover:border-slate-700 transition-smooth flex flex-col min-h-[240px] group"
             >
               {/* Course Card Cover (Thumbnail) with gradient & Subject Title */}
               <div className={`relative h-32 bg-gradient-to-br ${getGradientColor(course.subject)} p-5 flex flex-col justify-between text-white shrink-0`}>
@@ -151,9 +195,16 @@ const CoursesGrid = ({ courses = [], loading = false, searchQuery = '' }) => {
                 <div className="absolute inset-0 opacity-10 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-white via-indigo-900 to-black mix-blend-overlay" />
                 
                 <div className="flex items-center justify-between z-10">
-                  <span className="text-[10px] font-extrabold uppercase tracking-widest bg-white/20 backdrop-blur-md px-2 py-0.5 rounded-md border border-white/10">
-                    Syllabus
-                  </span>
+                  {liveMeetUrl ? (
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest bg-rose-500 text-white px-2.5 py-0.5 rounded-full shadow-md">
+                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                      Live
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-extrabold uppercase tracking-widest bg-white/20 backdrop-blur-md px-2 py-0.5 rounded-md border border-white/10">
+                      Syllabus
+                    </span>
+                  )}
                   <span className="text-2xl">{getSubjectIcon(course.subject, course.icon)}</span>
                 </div>
 
@@ -164,7 +215,20 @@ const CoursesGrid = ({ courses = [], loading = false, searchQuery = '' }) => {
                 </div>
               </div>
 
-              <div className="flex-1 p-5 flex flex-col justify-end">
+              <div className="flex-1 p-5 flex flex-col justify-end gap-2.5">
+                {liveMeetUrl && (
+                  <a
+                    href={liveMeetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={subjectLiveClass.title || 'Join Live Class'}
+                    className="flex items-center justify-center gap-2 w-full py-2.5 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-black text-xs tracking-wide transition-smooth shadow-sm shadow-rose-500/20"
+                  >
+                    <Radio className="w-4 h-4 animate-pulse" />
+                    Join Live Class
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
                 {/* Action button */}
                 <Link
                   to={`/student/videos?subject=${course.subject}`}

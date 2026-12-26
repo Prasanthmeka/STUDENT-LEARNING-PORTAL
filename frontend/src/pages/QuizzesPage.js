@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import SubscriptionPaywallModal from '../components/subscription/SubscriptionPaywallModal';
+import LiveClassBanner from '../components/dashboard/LiveClassBanner';
 
 const ALL_SUBJECTS = ['Telugu', 'Hindi', 'English', 'Maths', 'Physics', 'Chemistry', 'Biology', 'Social'];
 
@@ -208,6 +209,11 @@ const QuizzesPage = () => {
         parentLabel={loginType === 'quiz' ? null : "Dashboard"}
         parentPath={loginType === 'quiz' ? null : "/student/dashboard"}
       />
+
+      {/* Active Subject Google Meet Live Class Banner */}
+      {loginType !== 'quiz' && (
+        <LiveClassBanner subject={selectedSubject} className="mb-6" />
+      )}
 
       {/* Mini Stats strip */}
       <div className="mb-8 max-w-xs">

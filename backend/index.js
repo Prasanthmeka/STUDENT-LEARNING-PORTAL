@@ -22,6 +22,7 @@ const courseRoutes = require('./routes/courses');
 const analyticsRoutes = require('./routes/analytics');
 const settingsRoutes = require('./routes/settings');
 const notificationRoutes = require('./routes/notifications');
+const liveClassRoutes = require('./routes/liveClass');
 
 // Use routes
 app.use('/api/auth', authRoutes);
@@ -36,6 +37,7 @@ app.use('/api/courses', courseRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/admin/settings', settingsRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/live-class', liveClassRoutes);
 
 
 // Health check
