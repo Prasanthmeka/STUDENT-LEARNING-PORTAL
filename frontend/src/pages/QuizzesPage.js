@@ -1,9 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { quizAPI } from '../services/api';
 import StudentLayout from '../layouts/StudentLayout';
 import PageHeader from '../components/layout/PageHeader';
-import GoBackButton from '../components/layout/GoBackButton';
 import { 
   ClipboardList, 
   Search, 
@@ -11,35 +10,44 @@ import {
   HelpCircle,
   Award,
   Lock,
-  Crown
+  Crown,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Sparkles,
+  BookOpen,
+  Trophy
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import SubscriptionPaywallModal from '../components/subscription/SubscriptionPaywallModal';
 import LiveClassBanner from '../components/dashboard/LiveClassBanner';
-
-const ALL_SUBJECTS = ['Telugu', 'Hindi', 'English', 'Maths', 'Physics', 'Chemistry', 'Biology', 'Social'];
-
-const subjectsMatch = (a, b) => {
-  const aNorm = (a || '').toLowerCase().trim();
-  const bNorm = (b || '').toLowerCase().trim();
-  return (
-    aNorm === bNorm ||
-    ((aNorm === 'social' || aNorm === 'social studies') &&
-      (bNorm === 'social' || bNorm === 'social studies'))
-  );
-};
+import {
+  ALL_SUBJECTS,
+  ALLOWED_SUBJECT_KEYS,
+  SUBJECT_META,
+  subjectsMatch
+} from '../constants/subjects';
 
 const QuizzesPage = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const loginType = localStorage.getItem('loginType');
+  const isQuizOnlyLogin = loginType === 'quiz';
 
   // Component States
   const [quizzes, setQuizzes] = useState([]);
-  const [filteredQuizzes, setFilteredQuizzes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState('all');
-  const [selectedSubject, setSelectedSubject] = useState('All');
+  const [selectedSubject, setSelectedSubject] = useState(() => {
+    if (isQuizOnlyLogin) return 'All';
+    const subjectParam = searchParams.get('subject');
+    if (subjectParam) {
+      const match = ALL_SUBJECTS.find((s) => subjectsMatch(s, subjectParam));
+      if (match) return match;
+    }
+    return null;
+  });
   const [paywallQuiz, setPaywallQuiz] = useState(null);
 
   const [activePlan, setActivePlan] = useState(() => localStorage.getItem('activePlan') || 'Free Trial');
@@ -51,48 +59,57 @@ const QuizzesPage = () => {
     }
   });
   const isFreeTrial = activePlan === 'Free Trial' || activePlan === 'free' || activePlan === 'Expired';
-  const isPaidSubscriber = loginType === 'quiz' || (!isFreeTrial && subscribedList.length > 0);
-
-  const isSubjectSubscribed = (subject) =>
-    loginType === 'quiz' || (isPaidSubscriber && subscribedList.some((s) => subjectsMatch(s, subject)));
-
-  const isQuizLocked = (quiz) => {
-    if (loginType === 'quiz') return false;
-    if (typeof quiz?.is_locked === 'boolean') return quiz.is_locked;
-    const vis = String(quiz?.visibility || '').trim().toLowerCase();
-    if (vis === 'public' || vis === 'free' || vis === 'public (free)') return false;
-    return !isSubjectSubscribed(quiz?.subject);
-  };
-
-  const subjects = loginType === 'quiz'
-    ? ['All', ...new Set(quizzes.map((q) => q.subject).filter(Boolean))]
-    : ['All', ...ALL_SUBJECTS];
+  const isPaidSubscriber = isQuizOnlyLogin || (!isFreeTrial && subscribedList.length > 0);
 
   useEffect(() => {
-    fetchQuizzes();
-  }, []);
+    if (isQuizOnlyLogin) return;
+    const subjectParam = searchParams.get('subject');
+    const matchedSubject = subjectParam
+      ? ALL_SUBJECTS.find((s) => subjectsMatch(s, subjectParam)) || null
+      : null;
+    setSelectedSubject(matchedSubject);
+  }, [searchParams, isQuizOnlyLogin]);
 
-  const fetchQuizzes = async () => {
+  const isSubjectSubscribed = useCallback(
+    (subject) =>
+      isQuizOnlyLogin ||
+      (isPaidSubscriber && subscribedList.some((s) => subjectsMatch(s, subject))),
+    [isQuizOnlyLogin, isPaidSubscriber, subscribedList]
+  );
+
+  const isQuizLocked = useCallback(
+    (quiz) => {
+      if (isQuizOnlyLogin) return false;
+      if (typeof quiz?.is_locked === 'boolean') return quiz.is_locked;
+      const vis = String(quiz?.visibility || '').trim().toLowerCase();
+      if (vis === 'public' || vis === 'free' || vis === 'public (free)') return false;
+      return !isSubjectSubscribed(quiz?.subject);
+    },
+    [isQuizOnlyLogin, isSubjectSubscribed]
+  );
+
+  const competitiveSubjects = useMemo(
+    () => ['All', ...new Set(quizzes.map((q) => q.subject).filter(Boolean))],
+    [quizzes]
+  );
+
+  const fetchQuizzes = useCallback(async () => {
     try {
       setLoading(true);
       const response = await quizAPI.getQuizzes();
 
-      // Keep all published quizzes in the 8 standard subjects (locked ones show paywall on click)
-      const allowed = ['TELUGU', 'HINDI', 'ENGLISH', 'SOCIAL', 'PHYSICS', 'CHEMISTRY', 'MATHS', 'BIOLOGY', 'SOCIAL STUDIES'];
-
       const filteredRaw = (response.data || []).filter((q) => {
-        if (loginType === 'quiz') {
+        if (isQuizOnlyLogin) {
           return q.is_competitive;
         }
         // In course login, strictly do not show competitive quizzes
         if (q.is_competitive) {
           return false;
         }
-        return allowed.includes(q.subject?.toUpperCase());
+        return ALLOWED_SUBJECT_KEYS.includes(q.subject?.toUpperCase());
       });
 
       setQuizzes(filteredRaw);
-      applyFilters(selectedFilter, selectedSubject, searchQuery, filteredRaw);
       return filteredRaw;
     } catch (error) {
       console.error('Failed to fetch quizzes:', error);
@@ -100,34 +117,65 @@ const QuizzesPage = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [isQuizOnlyLogin]);
 
-  const applyFilters = (status, subject, query, sourceList = quizzes) => {
-    let filtered = sourceList;
+  useEffect(() => {
+    fetchQuizzes();
+  }, [fetchQuizzes]);
 
-    // Filter by status/duration type
-    if (status === 'short') {
+  const subjectStats = useMemo(() => {
+    const stats = {};
+    ALL_SUBJECTS.forEach((sub) => {
+      const subItems = quizzes.filter((q) => subjectsMatch(sub, q.subject));
+      const completedCount = subItems.filter((q) => !isQuizLocked(q) && q.attempt).length;
+      const unlockedCount = subItems.filter((q) => !isQuizLocked(q)).length;
+      stats[sub] = {
+        totalQuizzes: subItems.length,
+        completedCount,
+        unlockedCount
+      };
+    });
+    return stats;
+  }, [quizzes, isQuizLocked]);
+
+  const filteredQuizzes = useMemo(() => {
+    if (!isQuizOnlyLogin && !selectedSubject) return [];
+
+    let filtered = quizzes;
+    if (selectedSubject && selectedSubject !== 'All') {
+      filtered = filtered.filter((q) => subjectsMatch(q.subject, selectedSubject));
+    }
+
+    if (selectedFilter === 'short') {
       filtered = filtered.filter((q) => q.time_limit_minutes <= 15);
-    } else if (status === 'long') {
+    } else if (selectedFilter === 'long') {
       filtered = filtered.filter((q) => q.time_limit_minutes > 15);
     }
 
-    // Filter by subject
-    if (subject !== 'All') {
-      filtered = filtered.filter((q) => subjectsMatch(q.subject, subject));
-    }
-
-    // Filter by search query
-    if (query.trim() !== '') {
-      const q = query.toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
+    if (q !== '') {
       filtered = filtered.filter(
         (quiz) =>
-          quiz.title.toLowerCase().includes(q) ||
+          (quiz.title || '').toLowerCase().includes(q) ||
           (quiz.description && quiz.description.toLowerCase().includes(q))
       );
     }
 
-    setFilteredQuizzes(filtered);
+    return filtered;
+  }, [quizzes, selectedSubject, selectedFilter, searchQuery, isQuizOnlyLogin]);
+
+  const handleSelectSubject = (subject) => {
+    setSelectedSubject(subject);
+    setSelectedFilter('all');
+    setSearchQuery('');
+    setSearchParams({ subject });
+  };
+
+  const handleBackToSubjects = () => {
+    setSelectedSubject(null);
+    setSelectedFilter('all');
+    setSearchQuery('');
+    setSearchParams({});
   };
 
   const handleOpenQuiz = (quiz) => {
@@ -149,19 +197,15 @@ const QuizzesPage = () => {
   };
 
   const handleSearch = (e) => {
-    const val = e.target.value;
-    setSearchQuery(val);
-    applyFilters(selectedFilter, selectedSubject, val);
+    setSearchQuery(e.target.value);
   };
 
   const handleSubjectChange = (subject) => {
     setSelectedSubject(subject);
-    applyFilters(selectedFilter, subject, searchQuery);
   };
 
   const handleStatusChange = (status) => {
     setSelectedFilter(status);
-    applyFilters(status, selectedSubject, searchQuery);
   };
 
   const containerVariants = {
@@ -196,160 +240,391 @@ const QuizzesPage = () => {
     return 'bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-800';
   };
 
+  const activeSubjectMeta = !isQuizOnlyLogin && selectedSubject ? SUBJECT_META[selectedSubject] : null;
+  const activeSubjectLabel = activeSubjectMeta?.label || selectedSubject || '';
+  const ActiveSubjectIcon = activeSubjectMeta?.Icon || BookOpen;
+  const activeSubjectStats = !isQuizOnlyLogin && selectedSubject
+    ? subjectStats[selectedSubject] || { totalQuizzes: 0, completedCount: 0, unlockedCount: 0 }
+    : null;
+  const isActiveSubjectSubscribed = !isQuizOnlyLogin && selectedSubject
+    ? isSubjectSubscribed(selectedSubject)
+    : false;
+
+  const totalCatalogQuizzes = useMemo(
+    () => ALL_SUBJECTS.reduce((sum, sub) => sum + (subjectStats[sub]?.totalQuizzes || 0), 0),
+    [subjectStats]
+  );
+  const totalCompletedQuizzes = useMemo(
+    () => ALL_SUBJECTS.reduce((sum, sub) => sum + (subjectStats[sub]?.completedCount || 0), 0),
+    [subjectStats]
+  );
+
   return (
     <StudentLayout>
-      {loginType !== 'quiz' && <GoBackButton />}
+      {!isQuizOnlyLogin && !selectedSubject ? (
+        <div className="space-y-7">
+          {/* Engaging Student Hero Banner */}
+          <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-700 text-white p-6 sm:p-8 shadow-xl shadow-indigo-500/15">
+            <div className="absolute -top-16 -right-12 w-64 h-64 rounded-full bg-white/15 blur-3xl pointer-events-none" />
+            <div className="absolute -bottom-20 left-1/3 w-64 h-64 rounded-full bg-cyan-300/20 blur-3xl pointer-events-none" />
+            <Trophy className="hidden md:block absolute right-8 -bottom-4 w-44 h-44 text-white/10 -rotate-12 pointer-events-none" />
 
-      {/* Page Header */}
-      <PageHeader 
-        title={loginType === 'quiz' ? "Competitive Quizzes" : "Course Tests & Assessments"}
-        subtitle={loginType === 'quiz'
-          ? "Challenge yourself with our online competitive mock exams, test your accuracy, and rank on the leaderboard."
-          : "Complete auto-graded mock assessments for your subscribed courses and view your accuracy scores."}
-        parentLabel={loginType === 'quiz' ? null : "Dashboard"}
-        parentPath={loginType === 'quiz' ? null : "/student/dashboard"}
-      />
+            <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+              <div className="space-y-2.5 max-w-xl">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-[11px] font-bold tracking-wide text-white">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                  Practice &amp; Assessments
+                </span>
+                <h1 className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tight leading-tight">
+                  Test Your Knowledge
+                </h1>
+                <p className="text-sm text-indigo-100 font-medium leading-relaxed">
+                  Pick any subject card to take auto-graded chapter tests, track your accuracy, and boost your score.
+                </p>
+              </div>
 
-      {/* Active Subject Google Meet Live Class Banner */}
-      {loginType !== 'quiz' && (
-        <LiveClassBanner subject={selectedSubject} className="mb-6" />
-      )}
-
-      {/* Mini Stats strip */}
-      <div className="mb-8 max-w-xs">
-        <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-800 shadow-saas flex items-center justify-between">
-          <div className="overflow-hidden">
-            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block">
-              {loginType === 'quiz' ? "Total Quizzes" : "Total Tests"}
-            </span>
-            <span className="text-xl font-black text-slate-800 dark:text-white leading-none">{quizzes.length}</span>
-          </div>
-          <div className="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/50 text-indigo-500 dark:text-indigo-400 shrink-0">
-            <ClipboardList className="w-4 h-4" />
-          </div>
-        </div>
-      </div>
-
-      {/* Filter Toolbar */}
-      <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-800 shadow-saas space-y-5 mb-8">
-        
-        {/* Search Input & Duration selector */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="relative flex-grow max-w-md">
-            <Search className="absolute top-1/2 left-3.5 w-4.5 h-4.5 -translate-y-1/2 text-slate-400" />
-            <input 
-              type="text" 
-              value={searchQuery}
-              onChange={handleSearch}
-              placeholder="Search mock exams, quiz subjects, concepts..." 
-              className="w-full pl-10 pr-4 py-2.5 text-xs rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:ring-4 focus:ring-indigo-500/10 transition-smooth"
-            />
+              <div className="flex flex-wrap md:flex-col lg:flex-row items-start md:items-end lg:items-center gap-2.5 shrink-0">
+                <div className="px-4 py-2.5 rounded-2xl bg-white/15 backdrop-blur-md border border-white/20 text-center min-w-[96px]">
+                  <div className="text-xl font-black leading-none">{ALL_SUBJECTS.length}</div>
+                  <div className="text-[11px] font-semibold text-indigo-100 mt-1">Subjects</div>
+                </div>
+                <div className="px-4 py-2.5 rounded-2xl bg-white/15 backdrop-blur-md border border-white/20 text-center min-w-[96px]">
+                  <div className="text-xl font-black leading-none">
+                    {loading ? '—' : totalCatalogQuizzes}
+                  </div>
+                  <div className="text-[11px] font-semibold text-indigo-100 mt-1">Tests</div>
+                </div>
+                {!loading && totalCompletedQuizzes > 0 && (
+                  <div className="px-4 py-2.5 rounded-2xl bg-emerald-500/90 backdrop-blur-md border border-emerald-300/40 text-center min-w-[96px] shadow-md">
+                    <div className="text-xl font-black leading-none">{totalCompletedQuizzes}</div>
+                    <div className="text-[11px] font-semibold text-emerald-50 mt-1">Done</div>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
 
-          {/* Quick tab filters */}
-          <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-955 border border-slate-200 dark:border-slate-800 overflow-x-auto max-w-full no-scrollbar shrink-0 self-start md:self-auto">
-            <button
-              onClick={() => handleStatusChange('all')}
-              className={`py-2 px-4 rounded-xl text-xs font-bold transition-smooth whitespace-nowrap ${
-                selectedFilter === 'all' 
-                  ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-white shadow-sm' 
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'
-              }`}
-            >
-              {loginType === 'quiz' ? 'All Quizzes' : 'All Tests'}
-            </button>
-            <button
-              onClick={() => handleStatusChange('short')}
-              className={`py-2 px-4 rounded-xl text-xs font-bold transition-smooth whitespace-nowrap ${
-                selectedFilter === 'short' 
-                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm' 
-                  : 'text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400'
-              }`}
-            >
-              ⚡ Quick (&le;15 min)
-            </button>
-            <button
-              onClick={() => handleStatusChange('long')}
-              className={`py-2 px-4 rounded-xl text-xs font-bold transition-smooth whitespace-nowrap ${
-                selectedFilter === 'long' 
-                  ? 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-455 shadow-sm' 
-                  : 'text-slate-500 hover:text-rose-600 dark:hover:text-rose-400'
-              }`}
-            >
-              📖 Comprehensive
-            </button>
-          </div>
-        </div>
+          {/* Vibrant & Clean Subject Cards Grid */}
+          <motion.div
+            variants={containerVariants}
+            initial="hidden"
+            animate="show"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5"
+          >
+            {ALL_SUBJECTS.map((sub) => {
+              const meta = SUBJECT_META[sub];
+              const SubjectIcon = meta.Icon;
+              const stats = subjectStats[sub] || {
+                totalQuizzes: 0,
+                completedCount: 0,
+                unlockedCount: 0
+              };
+              const subscribed = isSubjectSubscribed(sub);
 
-        {/* Subject Pills list */}
-        <div className="space-y-1.5">
-          <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-2 px-1">Filter by subject</span>
-          <div className="flex flex-wrap gap-2 py-1 max-h-[85px] overflow-y-auto">
-            {subjects.map((sub) => {
-              const locked = loginType !== 'quiz' && sub !== 'All' && !isSubjectSubscribed(sub);
               return (
-                <button
+                <motion.button
                   key={sub}
-                  onClick={() => handleSubjectChange(sub)}
-                  className={`inline-flex items-center gap-1.5 py-2 px-4 rounded-full text-xs font-bold border transition-smooth shadow-sm tracking-wide ${getSubjectColor(sub)}`}
+                  type="button"
+                  variants={cardVariants}
+                  whileHover={{ y: -6 }}
+                  whileTap={{ scale: 0.98 }}
+                  onClick={() => handleSelectSubject(sub)}
+                  className={`relative text-left bg-gradient-to-br ${meta.cardBg} rounded-3xl border border-slate-200/80 ${meta.borderHover} shadow-sm hover:shadow-xl ${meta.glowHover} overflow-hidden transition-all duration-300 flex flex-col justify-between p-5 min-h-[235px] group cursor-pointer focus:outline-none focus:ring-4 focus:ring-indigo-500/20`}
                 >
-                  {locked && <Lock className="w-3 h-3 opacity-70" />}
-                  {sub === 'Social' ? 'Social Studies' : sub}
-                </button>
+                  <SubjectIcon className={`absolute -right-5 -bottom-5 w-32 h-32 ${meta.watermark} -rotate-12 pointer-events-none transition-transform duration-500 group-hover:scale-110 group-hover:rotate-0`} />
+
+                  <div className="relative z-10 w-full">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className={`w-14 h-14 rounded-2xl bg-gradient-to-br ${meta.iconGradient} text-white shadow-lg flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-3`}>
+                        <SubjectIcon className="w-7 h-7 stroke-[2]" />
+                      </div>
+
+                      {subscribed ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-white/90 border border-emerald-200/80 px-2.5 py-1 rounded-full shadow-sm shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Active
+                        </span>
+                      ) : stats.unlockedCount > 0 ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-700 bg-white/90 border border-sky-200/80 px-2.5 py-1 rounded-full shadow-sm shrink-0">
+                          Free
+                        </span>
+                      ) : (
+                        <span className="w-8 h-8 rounded-full bg-white/90 border border-slate-200 text-slate-400 flex items-center justify-center shadow-sm shrink-0" title="Subscription required">
+                          <Lock className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-5 space-y-1">
+                      <h3 className={`text-xl font-black text-slate-900 tracking-tight leading-tight transition-colors ${meta.titleHover}`}>
+                        {meta.label}
+                      </h3>
+                      <p className="text-xs font-semibold text-slate-500">
+                        {meta.tagline}
+                      </p>
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                      {loading ? (
+                        <span className="h-6 w-24 rounded-full bg-slate-200/70 skeleton-pulse inline-block" />
+                      ) : (
+                        <>
+                          <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full border ${meta.pillBg}`}>
+                            <ClipboardList className="w-3 h-3" />
+                            {stats.totalQuizzes === 0
+                              ? 'Coming soon'
+                              : `${stats.totalQuizzes} ${stats.totalQuizzes === 1 ? 'Test' : 'Tests'}`}
+                          </span>
+                          {stats.completedCount > 0 && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                              <CheckCircle2 className="w-3 h-3" />
+                              {stats.completedCount} done
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className={`relative z-10 mt-5 w-full py-2.5 px-4 rounded-2xl bg-white/90 border border-slate-200/80 flex items-center justify-between text-xs font-extrabold text-slate-700 shadow-sm transition-all duration-300 ${meta.ctaHover}`}>
+                    <span>Explore Tests</span>
+                    <ArrowRight className="w-4 h-4 transition-transform duration-300 group-hover:translate-x-1" />
+                  </div>
+                </motion.button>
               );
             })}
-          </div>
+          </motion.div>
         </div>
-      </div>
-
-      {/* Main Quizzes List Grid */}
-      {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {[1, 2, 3].map((idx) => (
-            <div key={idx} className="bg-white dark:bg-slate-900 rounded-3xl p-4 border border-slate-200/80 dark:border-slate-800 shadow-saas h-[220px] skeleton-pulse" />
-          ))}
-        </div>
-      ) : filteredQuizzes.length === 0 ? (
-        /* Empty / Locked State */
-        loginType !== 'quiz' && !isPaidSubscriber ? (
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-10 md:p-12 text-center shadow-saas max-w-lg mx-auto">
-            <div className="w-16 h-16 rounded-2xl bg-amber-50 dark:bg-amber-955/30 border border-amber-200 dark:border-amber-900/40 flex items-center justify-center text-amber-500 mx-auto mb-4 shadow-sm">
-              <Lock className="w-8 h-8 stroke-2" />
-            </div>
-            <div className="inline-block px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-400 font-extrabold text-[10px] uppercase tracking-wider mb-2">
-              Subscription Required
-            </div>
-            <h4 className="font-black text-slate-850 dark:text-white text-xl leading-tight font-sans">
-              Mock Tests are for Subscribed Students Only
-            </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-2.5 leading-relaxed max-w-md mx-auto">
-              You are currently on the Free Trial. Auto-graded chapter tests, mock diagnostic exams, and accuracy reports are exclusive to students with an active paid subscription.
-            </p>
-            <button
-              onClick={() => navigate('/student/subscription')}
-              className="inline-flex items-center gap-2 mt-6 py-3 px-8 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-black text-xs tracking-wide transition-smooth shadow-lg shadow-indigo-600/20"
-            >
-              Upgrade Subscription to Unlock Tests
-            </button>
-          </div>
-        ) : (
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-12 text-center shadow-saas max-w-md mx-auto">
-            <div className="w-16 h-16 rounded-full bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-850 flex items-center justify-center text-slate-400 mx-auto mb-4">
-              <HelpCircle className="w-8 h-8 stroke-1.5" />
-            </div>
-            <h4 className="font-extrabold text-slate-800 dark:text-white text-lg leading-tight">
-              {loginType === 'quiz'
-                ? 'No Competitive Quizzes'
-                : 'No Assessments Found'}
-            </h4>
-            <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-              {loginType === 'quiz'
-                ? 'There are currently no competitive quizzes posted by the admin.'
-                : 'There are no quizzes matching your filters. When new tests are published for your subscribed subjects, they will appear here!'}
-            </p>
-          </div>
-        )
       ) : (
+        <div className="space-y-6">
+          {isQuizOnlyLogin ? (
+            <>
+              {/* Page Header for Competitive Quiz Login */}
+              <PageHeader
+                title="Competitive Quizzes"
+                subtitle="Challenge yourself with our online competitive mock exams, test your accuracy, and rank on the leaderboard."
+              />
+
+              {/* Filter Toolbar for Competitive Quiz Login */}
+              <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-800 shadow-saas space-y-5">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="relative flex-grow max-w-md">
+                    <Search className="absolute top-1/2 left-3.5 w-4.5 h-4.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={handleSearch}
+                      placeholder="Search mock exams, quiz subjects, concepts..."
+                      className="w-full pl-10 pr-4 py-2.5 text-xs rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:ring-4 focus:ring-indigo-500/10 transition-smooth"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-100 border border-slate-200 overflow-x-auto max-w-full no-scrollbar shrink-0 self-start md:self-auto">
+                    <button
+                      onClick={() => handleStatusChange('all')}
+                      className={`py-2 px-4 rounded-xl text-xs font-bold transition-smooth whitespace-nowrap ${
+                        selectedFilter === 'all' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      All Quizzes
+                    </button>
+                    <button
+                      onClick={() => handleStatusChange('short')}
+                      className={`py-2 px-4 rounded-xl text-xs font-bold transition-smooth whitespace-nowrap ${
+                        selectedFilter === 'short' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-indigo-600'
+                      }`}
+                    >
+                      ⚡ Quick (&le;15 min)
+                    </button>
+                    <button
+                      onClick={() => handleStatusChange('long')}
+                      className={`py-2 px-4 rounded-xl text-xs font-bold transition-smooth whitespace-nowrap ${
+                        selectedFilter === 'long' ? 'bg-white text-rose-600 shadow-sm' : 'text-slate-500 hover:text-rose-600'
+                      }`}
+                    >
+                      📖 Comprehensive
+                    </button>
+                  </div>
+                </div>
+
+                {competitiveSubjects.length > 1 && (
+                  <div className="flex flex-wrap gap-2 py-1">
+                    {competitiveSubjects.map((sub) => (
+                      <button
+                        key={sub}
+                        onClick={() => handleSubjectChange(sub)}
+                        className={`inline-flex items-center gap-1.5 py-2 px-4 rounded-full text-xs font-bold border transition-smooth shadow-sm tracking-wide ${getSubjectColor(sub)}`}
+                      >
+                        {sub === 'Social' ? 'Social Studies' : sub}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Clean Back Link */}
+              <button
+                type="button"
+                onClick={handleBackToSubjects}
+                className="inline-flex items-center gap-2 py-2 px-3.5 rounded-xl bg-white border border-slate-200/90 text-xs font-bold text-slate-600 hover:text-indigo-600 hover:border-indigo-200 shadow-sm transition-all"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Back to Subjects
+              </button>
+
+              {/* Vibrant Subject Header Banner with Embedded Search */}
+              <div className={`relative overflow-hidden rounded-3xl bg-gradient-to-r ${activeSubjectMeta?.heroBg || 'from-indigo-600 to-purple-600'} text-white shadow-xl p-6 sm:p-7`}>
+                <div className="absolute -top-12 -right-10 w-52 h-52 rounded-full bg-white/15 blur-2xl pointer-events-none" />
+                <ActiveSubjectIcon className="hidden md:block absolute right-10 -bottom-6 w-40 h-40 text-white/10 -rotate-12 pointer-events-none" />
+
+                <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                  <div className="flex items-center gap-4 min-w-0">
+                    <div className="w-16 h-16 rounded-2xl bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center shrink-0 shadow-lg">
+                      <ActiveSubjectIcon className="w-8 h-8 stroke-[2] text-white" />
+                    </div>
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight truncate">
+                          {activeSubjectLabel}
+                        </h2>
+                        {isActiveSubjectSubscribed ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-900 bg-emerald-300/95 px-2.5 py-0.5 rounded-full shadow-sm">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Active
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-900 bg-amber-300/95 px-2.5 py-0.5 rounded-full shadow-sm">
+                            <Lock className="w-3 h-3" />
+                            {activeSubjectStats?.unlockedCount > 0 ? 'Free Preview' : 'Locked'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs sm:text-sm font-medium text-white/90">
+                        {loading
+                          ? 'Loading tests...'
+                          : `${activeSubjectStats?.totalQuizzes || 0} ${activeSubjectStats?.totalQuizzes === 1 ? 'test' : 'tests'}${
+                              activeSubjectStats?.completedCount > 0 ? ` · ${activeSubjectStats.completedCount} completed` : ''
+                            } · ${activeSubjectMeta?.tagline || 'Auto-graded assessments'}`}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="relative w-full lg:w-72 shrink-0">
+                    <Search className="absolute top-1/2 left-3.5 w-4 h-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={handleSearch}
+                      placeholder={`Search ${activeSubjectLabel} tests...`}
+                      className="w-full pl-10 pr-4 py-2.5 text-xs font-semibold rounded-2xl border border-white/30 bg-white/95 text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-4 focus:ring-white/30 shadow-md transition-all"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Active Subject Google Meet Live Class Banner */}
+              <LiveClassBanner subject={selectedSubject} />
+
+              {/* Slim Duration Filter Bar */}
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/80 overflow-x-auto max-w-full">
+                <button
+                  onClick={() => handleStatusChange('all')}
+                  className={`py-1.5 px-3.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                    selectedFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  All Tests
+                </button>
+                <button
+                  onClick={() => handleStatusChange('short')}
+                  className={`py-1.5 px-3.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                    selectedFilter === 'short' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-indigo-600'
+                  }`}
+                >
+                  ⚡ Quick (&le;15 min)
+                </button>
+                <button
+                  onClick={() => handleStatusChange('long')}
+                  className={`py-1.5 px-3.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                    selectedFilter === 'long' ? 'bg-white text-rose-600 shadow-sm' : 'text-slate-500 hover:text-rose-600'
+                  }`}
+                >
+                  📖 Comprehensive
+                </button>
+              </div>
+            </>
+          )}
+
+          {/* Main Quizzes List Grid */}
+          {loading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {[1, 2, 3].map((idx) => (
+                <div key={idx} className="bg-white dark:bg-slate-900 rounded-3xl p-4 border border-slate-200/80 dark:border-slate-800 shadow-saas h-[220px] skeleton-pulse" />
+              ))}
+            </div>
+          ) : filteredQuizzes.length === 0 ? (
+            /* Empty / Locked State */
+            !isQuizOnlyLogin && !isPaidSubscriber && (activeSubjectStats?.totalQuizzes || 0) === 0 ? (
+              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-10 md:p-12 text-center shadow-saas max-w-lg mx-auto">
+                <div className="w-16 h-16 rounded-2xl bg-amber-50 dark:bg-amber-955/30 border border-amber-200 dark:border-amber-900/40 flex items-center justify-center text-amber-500 mx-auto mb-4 shadow-sm">
+                  <Lock className="w-8 h-8 stroke-2" />
+                </div>
+                <div className="inline-block px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-400 font-extrabold text-[10px] uppercase tracking-wider mb-2">
+                  Subscription Required
+                </div>
+                <h4 className="font-black text-slate-850 dark:text-white text-xl leading-tight font-sans">
+                  Mock Tests are for Subscribed Students Only
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-2.5 leading-relaxed max-w-md mx-auto">
+                  You are currently on the Free Trial. Auto-graded chapter tests, mock diagnostic exams, and accuracy reports are exclusive to students with an active paid subscription.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 mt-6">
+                  <button
+                    type="button"
+                    onClick={handleBackToSubjects}
+                    className="inline-flex items-center gap-1.5 py-3 px-5 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs tracking-wide transition-smooth"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Back to Subjects
+                  </button>
+                  <button
+                    onClick={() => navigate('/student/subscription')}
+                    className="inline-flex items-center gap-2 py-3 px-7 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-black text-xs tracking-wide transition-smooth shadow-lg shadow-indigo-600/20"
+                  >
+                    Upgrade Subscription
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-12 text-center shadow-saas max-w-md mx-auto">
+                <div className="w-16 h-16 rounded-full bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-850 flex items-center justify-center text-slate-400 mx-auto mb-4">
+                  <HelpCircle className="w-8 h-8 stroke-1.5" />
+                </div>
+                <h4 className="font-extrabold text-slate-800 dark:text-white text-lg leading-tight">
+                  {isQuizOnlyLogin
+                    ? 'No Competitive Quizzes'
+                    : `No ${activeSubjectLabel} Tests Found`}
+                </h4>
+                <p className="text-xs text-slate-400 mt-2 leading-relaxed">
+                  {isQuizOnlyLogin
+                    ? 'There are currently no competitive quizzes posted by the admin.'
+                    : `There are no ${activeSubjectLabel} tests matching your current filter or search. Try clearing the search or choose another subject.`}
+                </p>
+                {!isQuizOnlyLogin && (
+                  <button
+                    type="button"
+                    onClick={handleBackToSubjects}
+                    className="inline-flex items-center gap-1.5 mt-5 py-2.5 px-5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs tracking-wide transition-smooth"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Back to Subjects
+                  </button>
+                )}
+              </div>
+            )
+          ) : (
         <motion.div 
           variants={containerVariants}
           initial="hidden"
@@ -460,6 +735,8 @@ const QuizzesPage = () => {
             );
           })}
         </motion.div>
+      )}
+        </div>
       )}
 
       <SubscriptionPaywallModal

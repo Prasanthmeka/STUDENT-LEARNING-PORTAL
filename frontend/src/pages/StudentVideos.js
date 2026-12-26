@@ -2,8 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { videoAPI } from '../services/api';
 import StudentLayout from '../layouts/StudentLayout';
-import PageHeader from '../components/layout/PageHeader';
-import GoBackButton from '../components/layout/GoBackButton';
 import { 
   Play, 
   Tv, 
@@ -14,11 +12,16 @@ import {
   HelpCircle,
   ListVideo,
   ArrowLeft,
+  ArrowRight,
   ChevronRight,
   Layers,
   Lock,
   Crown,
-  ExternalLink
+  ExternalLink,
+  BookOpen,
+  CheckCircle2,
+  Sparkles,
+  GraduationCap
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import {
@@ -28,22 +31,11 @@ import {
 import { getSafeGoogleMeetUrl } from '../utils/googleMeetHelper';
 import LiveClassBanner from '../components/dashboard/LiveClassBanner';
 import SubscriptionPaywallModal from '../components/subscription/SubscriptionPaywallModal';
-
-const ALL_SUBJECTS = ['Telugu', 'Hindi', 'English', 'Maths', 'Physics', 'Chemistry', 'Biology', 'Social'];
+import { ALL_SUBJECTS, ALLOWED_SUBJECT_KEYS, SUBJECT_META, subjectsMatch } from '../constants/subjects';
 
 const StudentVideos = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-
-  const subjectsMatch = (a, b) => {
-    const aNorm = (a || '').toLowerCase().trim();
-    const bNorm = (b || '').toLowerCase().trim();
-    return (
-      aNorm === bNorm ||
-      ((aNorm === 'social' || aNorm === 'social studies') &&
-        (bNorm === 'social' || bNorm === 'social studies'))
-    );
-  };
 
   const [subscribedList, setSubscribedList] = useState(() => {
     try {
@@ -67,8 +59,6 @@ const StudentVideos = () => {
     [subscribedList]
   );
 
-  const subjects = ['All', ...ALL_SUBJECTS];
-
   // Component States
   const [videos, setVideos] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -84,12 +74,18 @@ const StudentVideos = () => {
       const match = ALL_SUBJECTS.find((s) => subjectsMatch(s, subjectParam));
       if (match) return match;
     }
-    return 'All';
+    return null;
   });
 
   useEffect(() => {
+    const subjectParam = searchParams.get('subject');
+    const matchedSubject = subjectParam
+      ? ALL_SUBJECTS.find((s) => subjectsMatch(s, subjectParam)) || null
+      : null;
+    setSelectedSubject(matchedSubject);
+
     const playlistParam = searchParams.get('playlist') || 'All';
-    setSelectedPlaylist(playlistParam);
+    setSelectedPlaylist(matchedSubject ? playlistParam : 'All');
   }, [searchParams]);
 
   useEffect(() => {
@@ -103,10 +99,8 @@ const StudentVideos = () => {
       const response = await videoAPI.getVideos();
       
       // Keep all published videos in the 8 standard subjects (locked premium ones show paywall on click)
-      const allowed = ['TELUGU', 'HINDI', 'ENGLISH', 'SOCIAL', 'PHYSICS', 'CHEMISTRY', 'MATHS', 'BIOLOGY', 'SOCIAL STUDIES'];
-
       const filteredRaw = (response.data || [])
-        .filter((v) => v.video_type === 'live' || allowed.includes(v.subject?.toUpperCase()))
+        .filter((v) => v.video_type === 'live' || ALLOWED_SUBJECT_KEYS.includes(v.subject?.toUpperCase()))
         .map((v) => {
           const meta = getPlaylistMetaFromVideo(v);
           const playlistKey = meta.playlistId
@@ -145,9 +139,20 @@ const StudentVideos = () => {
     setSearchQuery(e.target.value);
   };
 
-  const handleSubjectChange = (subject) => {
+  const handleSelectSubject = (subject) => {
     setSelectedSubject(subject);
-    updatePlaylistSelection('All');
+    setSelectedPlaylist('All');
+    setSearchQuery('');
+    setSelectedType('all');
+    setSearchParams({ subject });
+  };
+
+  const handleBackToSubjects = () => {
+    setSelectedSubject(null);
+    setSelectedPlaylist('All');
+    setSearchQuery('');
+    setSelectedType('all');
+    setSearchParams({});
   };
 
   const handleTypeChange = (type) => {
@@ -158,11 +163,30 @@ const StudentVideos = () => {
     updatePlaylistSelection(playlistKey);
   };
 
+  // Per-subject stats for the subject cards view
+  const subjectStats = React.useMemo(() => {
+    const stats = {};
+    ALL_SUBJECTS.forEach((sub) => {
+      const subVideos = videos.filter((v) => subjectsMatch(sub, v.subject));
+      const playlistKeys = new Set(subVideos.map((v) => v.playlistKey).filter(Boolean));
+      const liveCount = subVideos.filter((v) => v.video_type === 'live').length;
+      const unlockedCount = subVideos.filter((v) => !isVideoLocked(v)).length;
+      stats[sub] = {
+        totalVideos: subVideos.length,
+        playlistCount: playlistKeys.size,
+        liveCount,
+        unlockedCount
+      };
+    });
+    return stats;
+  }, [videos, isVideoLocked]);
+
   // Videos matching current type & subject filters (before playlist grouping/search)
   const typeAndSubjectVideos = React.useMemo(() => {
+    if (!selectedSubject) return [];
     return videos.filter((v) => {
       if (selectedType !== 'all' && v.video_type !== selectedType) return false;
-      if (selectedSubject !== 'All' && !subjectsMatch(selectedSubject, v.subject)) return false;
+      if (!subjectsMatch(selectedSubject, v.subject)) return false;
       return true;
     });
   }, [videos, selectedType, selectedSubject]);
@@ -269,6 +293,14 @@ const StudentVideos = () => {
     };
   }, [activePlaylist, availablePlaylists, typeAndSubjectVideos, searchQuery]);
 
+  const buildBackToUrl = () => {
+    const params = new URLSearchParams();
+    if (selectedSubject) params.set('subject', selectedSubject);
+    if (activePlaylist) params.set('playlist', activePlaylist.key);
+    const qs = params.toString();
+    return qs ? `/student/videos?${qs}` : '/student/videos';
+  };
+
   const openVideoInPlayer = (video) => {
     if (isVideoLocked(video)) {
       setPaywallVideo(video);
@@ -281,9 +313,7 @@ const StudentVideos = () => {
         return;
       }
     }
-    const backTo = activePlaylist
-      ? `/student/videos?playlist=${encodeURIComponent(activePlaylist.key)}`
-      : '/student/videos';
+    const backTo = buildBackToUrl();
     navigate(`/student/videos/${video.id}`, { state: { backTo } });
   };
 
@@ -294,9 +324,7 @@ const StudentVideos = () => {
     setPaywallVideo(null);
     await fetchVideos();
     if (video?.id) {
-      const backTo = activePlaylist
-        ? `/student/videos?playlist=${encodeURIComponent(activePlaylist.key)}`
-        : '/student/videos';
+      const backTo = buildBackToUrl();
       navigate(`/student/videos/${video.id}`, { state: { backTo } });
     }
   };
@@ -313,179 +341,335 @@ const StudentVideos = () => {
     show: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 80 } }
   };
 
-  // Render Category filter badges
-  const getSubjectColor = (sub) => {
-    const activeColors = {
-      'All': 'bg-indigo-600 text-white shadow-indigo-600/30',
-      'Telugu': 'bg-amber-500 text-white shadow-amber-500/30',
-      'Hindi': 'bg-rose-500 text-white shadow-rose-500/30',
-      'English': 'bg-blue-500 text-white shadow-blue-500/30',
-      'Maths': 'bg-purple-500 text-white shadow-purple-500/30',
-      'Physics': 'bg-cyan-500 text-white shadow-cyan-500/30',
-      'Chemistry': 'bg-emerald-500 text-white shadow-emerald-500/30',
-      'Biology': 'bg-green-500 text-white shadow-green-500/30',
-      'Social': 'bg-fuchsia-500 text-white shadow-fuchsia-500/30'
-    };
-    
-    if (selectedSubject === sub) {
-      return activeColors[sub] || 'bg-slate-800 text-white shadow-slate-800/30';
-    }
-    
-    return 'bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-800';
-  };
+  const activeSubjectMeta = selectedSubject ? SUBJECT_META[selectedSubject] : null;
+  const activeSubjectLabel = activeSubjectMeta?.label || selectedSubject || '';
+  const ActiveSubjectIcon = activeSubjectMeta?.Icon || BookOpen;
+  const activeSubjectStats = selectedSubject
+    ? subjectStats[selectedSubject] || { totalVideos: 0, playlistCount: 0, liveCount: 0, unlockedCount: 0 }
+    : null;
+  const isActiveSubjectSubscribed = selectedSubject ? isSubjectSubscribed(selectedSubject) : false;
+
+  const totalCatalogVideos = React.useMemo(
+    () => ALL_SUBJECTS.reduce((sum, sub) => sum + (subjectStats[sub]?.totalVideos || 0), 0),
+    [subjectStats]
+  );
+  const totalLiveNow = React.useMemo(
+    () => ALL_SUBJECTS.reduce((sum, sub) => sum + (subjectStats[sub]?.liveCount || 0), 0),
+    [subjectStats]
+  );
 
   return (
     <StudentLayout>
-      <GoBackButton />
-      
-      {/* Header wrapper component */}
-      <PageHeader 
-        title="Video Lessons & Live Classes"
-        subtitle="Stream dynamic subject tutorials, view archived lectures, or join active interactive rooms."
-        parentLabel="Dashboard"
-        parentPath="/student/dashboard"
-      />
+      {!selectedSubject ? (
+        <div className="space-y-7">
+          {/* Engaging Student Hero Banner */}
+          <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-700 text-white p-6 sm:p-8 shadow-xl shadow-indigo-500/15">
+            {/* Soft Decorative Glows */}
+            <div className="absolute -top-16 -right-12 w-64 h-64 rounded-full bg-white/15 blur-3xl pointer-events-none" />
+            <div className="absolute -bottom-20 left-1/3 w-64 h-64 rounded-full bg-cyan-300/20 blur-3xl pointer-events-none" />
+            <GraduationCap className="hidden md:block absolute right-8 -bottom-4 w-44 h-44 text-white/10 -rotate-12 pointer-events-none" />
 
-      {/* Active Subject Google Meet Live Class Banner */}
-      <LiveClassBanner
-        subject={selectedSubject}
-        className="mb-6"
-        onUnlockClick={(item) => setPaywallVideo(item)}
-      />
+            <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+              <div className="space-y-2.5 max-w-xl">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-[11px] font-bold tracking-wide text-white">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                  Your Learning Library
+                </span>
+                <h1 className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tight leading-tight">
+                  Explore Your Subjects
+                </h1>
+                <p className="text-sm text-indigo-100 font-medium leading-relaxed">
+                  Pick any subject card to dive into video lectures, organized playlists, and interactive live classes.
+                </p>
+              </div>
 
-      {/* Toolbar / Search / Filter section */}
-      <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-800 shadow-saas space-y-5 mb-8">
-        
-        {/* Search Bar & Type Tabs */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          {/* Search bar wrapper */}
-          <div className="relative flex-grow max-w-md">
-            <Search className="absolute top-1/2 left-3.5 w-4.5 h-4.5 -translate-y-1/2 text-slate-400" />
-            <input 
-              type="text" 
-              value={searchQuery}
-              onChange={handleSearch}
-              placeholder="Search lectures, topics, concepts..." 
-              className="w-full pl-10 pr-4 py-2.5 text-xs rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:ring-4 focus:ring-indigo-500/10 transition-smooth"
-            />
-          </div>
-
-          {/* Type filters tabs (SaaS selector button group) */}
-          <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-955 border border-slate-200 dark:border-slate-800 overflow-x-auto max-w-full no-scrollbar shrink-0 self-start md:self-auto">
-            <button
-              onClick={() => handleTypeChange('all')}
-              className={`flex items-center gap-2 py-2 px-4 rounded-xl text-xs font-bold transition-smooth whitespace-nowrap ${
-                selectedType === 'all' 
-                  ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-white shadow-sm' 
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'
-              }`}
-            >
-              <Tv className="w-4 h-4" />
-              All
-            </button>
-            <button
-              onClick={() => handleTypeChange('recorded')}
-              className={`flex items-center gap-2 py-2 px-4 rounded-xl text-xs font-bold transition-smooth whitespace-nowrap ${
-                selectedType === 'recorded' 
-                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm' 
-                  : 'text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400'
-              }`}
-            >
-              <Video className="w-4 h-4" />
-              Recorded
-            </button>
-            <button
-              onClick={() => handleTypeChange('live')}
-              className={`flex items-center gap-2 py-2 px-4 rounded-xl text-xs font-bold transition-smooth whitespace-nowrap ${
-                selectedType === 'live' 
-                  ? 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-sm' 
-                  : 'text-slate-500 hover:text-rose-600 dark:hover:text-rose-400'
-              }`}
-            >
-              <Radio className="w-4 h-4" />
-              Live Rooms
-            </button>
-          </div>
-        </div>
-
-        {/* Subject Pills horizontal scroll list */}
-        <div className="space-y-1.5">
-          <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-2 px-1">Filter by subject</span>
-          <div className="flex flex-wrap gap-2 py-1 max-h-[85px] overflow-y-auto">
-            {subjects.map((sub) => {
-              const locked = sub !== 'All' && !isSubjectSubscribed(sub);
-              return (
-                <button
-                  key={sub}
-                  onClick={() => handleSubjectChange(sub)}
-                  className={`inline-flex items-center gap-1.5 py-2 px-4 rounded-full text-xs font-bold border transition-smooth shadow-sm tracking-wide ${getSubjectColor(sub)}`}
-                >
-                  {locked && <Lock className="w-3 h-3 opacity-70" />}
-                  {sub === 'Social' ? 'Social Studies' : sub}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Playlist Filter Pills (shown when playlists exist) */}
-        {availablePlaylists.length > 0 && (
-          <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <span className="text-[9px] font-black text-indigo-500 uppercase tracking-widest flex items-center gap-1.5 mb-2 px-1">
-              <ListVideo className="w-3.5 h-3.5" />
-              Filter by Playlist
-            </span>
-            <div className="flex flex-wrap gap-2 py-1">
-              <button
-                onClick={() => handlePlaylistChange('All')}
-                className={`py-1.5 px-3.5 rounded-full text-xs font-bold border transition-smooth ${
-                  selectedPlaylist === 'All'
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                All Videos
-              </button>
-              {availablePlaylists.map((pl) => (
-                <button
-                  key={pl.key}
-                  onClick={() => handlePlaylistChange(pl.key)}
-                  className={`inline-flex items-center gap-1.5 py-1.5 px-3.5 rounded-full text-xs font-bold border transition-smooth ${
-                    selectedPlaylist === pl.key
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <ListVideo className="w-3.5 h-3.5" />
-                  <span className="truncate max-w-[200px]">{pl.title}</span>
-                  <span className="text-[10px] opacity-80">({pl.count})</span>
-                </button>
-              ))}
+              {/* Compact Quick Stats Pills */}
+              <div className="flex flex-wrap md:flex-col lg:flex-row items-start md:items-end lg:items-center gap-2.5 shrink-0">
+                <div className="px-4 py-2.5 rounded-2xl bg-white/15 backdrop-blur-md border border-white/20 text-center min-w-[96px]">
+                  <div className="text-xl font-black leading-none">{ALL_SUBJECTS.length}</div>
+                  <div className="text-[11px] font-semibold text-indigo-100 mt-1">Subjects</div>
+                </div>
+                <div className="px-4 py-2.5 rounded-2xl bg-white/15 backdrop-blur-md border border-white/20 text-center min-w-[96px]">
+                  <div className="text-xl font-black leading-none">
+                    {loading ? '—' : totalCatalogVideos}
+                  </div>
+                  <div className="text-[11px] font-semibold text-indigo-100 mt-1">Videos</div>
+                </div>
+                {totalLiveNow > 0 && (
+                  <div className="px-4 py-2.5 rounded-2xl bg-rose-500/90 backdrop-blur-md border border-rose-300/40 text-center min-w-[96px] shadow-md">
+                    <div className="text-xl font-black leading-none flex items-center justify-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                      {totalLiveNow}
+                    </div>
+                    <div className="text-[11px] font-semibold text-rose-50 mt-1">Live Now</div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        )}
-      </div>
 
-      {/* Main Grid Content */}
-      {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {[1, 2, 3].map((idx) => (
-            <div key={idx} className="bg-white dark:bg-slate-900 rounded-3xl p-4 border border-slate-200/80 dark:border-slate-800 shadow-saas h-[320px] skeleton-pulse" />
-          ))}
+          {/* Vibrant & Clean Subject Cards Grid */}
+          <motion.div
+            variants={containerVariants}
+            initial="hidden"
+            animate="show"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5"
+          >
+            {ALL_SUBJECTS.map((sub) => {
+              const meta = SUBJECT_META[sub];
+              const SubjectIcon = meta.Icon;
+              const stats = subjectStats[sub] || {
+                totalVideos: 0,
+                playlistCount: 0,
+                liveCount: 0,
+                unlockedCount: 0
+              };
+              const subscribed = isSubjectSubscribed(sub);
+
+              return (
+                <motion.button
+                  key={sub}
+                  type="button"
+                  variants={cardVariants}
+                  whileHover={{ y: -6 }}
+                  whileTap={{ scale: 0.98 }}
+                  onClick={() => handleSelectSubject(sub)}
+                  className={`relative text-left bg-gradient-to-br ${meta.cardBg} rounded-3xl border border-slate-200/80 ${meta.borderHover} shadow-sm hover:shadow-xl ${meta.glowHover} overflow-hidden transition-all duration-300 flex flex-col justify-between p-5 min-h-[235px] group cursor-pointer focus:outline-none focus:ring-4 focus:ring-indigo-500/20`}
+                >
+                  {/* Soft decorative watermark icon */}
+                  <SubjectIcon className={`absolute -right-5 -bottom-5 w-32 h-32 ${meta.watermark} -rotate-12 pointer-events-none transition-transform duration-500 group-hover:scale-110 group-hover:rotate-0`} />
+
+                  <div className="relative z-10 w-full">
+                    {/* Top row: Glossy gradient icon tile + single crisp status badge */}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className={`w-14 h-14 rounded-2xl bg-gradient-to-br ${meta.iconGradient} text-white shadow-lg flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-3`}>
+                        <SubjectIcon className="w-7 h-7 stroke-[2]" />
+                      </div>
+
+                      {stats.liveCount > 0 ? (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-white bg-rose-500 px-2.5 py-1 rounded-full shadow-md shadow-rose-500/25 shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                          Live
+                        </span>
+                      ) : subscribed ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-white/90 border border-emerald-200/80 px-2.5 py-1 rounded-full shadow-sm shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Active
+                        </span>
+                      ) : stats.unlockedCount > 0 ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-700 bg-white/90 border border-sky-200/80 px-2.5 py-1 rounded-full shadow-sm shrink-0">
+                          Free
+                        </span>
+                      ) : (
+                        <span className="w-8 h-8 rounded-full bg-white/90 border border-slate-200 text-slate-400 flex items-center justify-center shadow-sm shrink-0" title="Subscription required">
+                          <Lock className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Bold Subject Name & Short Tagline */}
+                    <div className="mt-5 space-y-1">
+                      <h3 className={`text-xl font-black text-slate-900 tracking-tight leading-tight transition-colors ${meta.titleHover}`}>
+                        {meta.label}
+                      </h3>
+                      <p className="text-xs font-semibold text-slate-500">
+                        {meta.tagline}
+                      </p>
+                    </div>
+
+                    {/* Clear video & playlist count chips */}
+                    <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                      {loading ? (
+                        <span className="h-6 w-24 rounded-full bg-slate-200/70 skeleton-pulse inline-block" />
+                      ) : (
+                        <>
+                          <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full border ${meta.pillBg}`}>
+                            <Play className="w-3 h-3 fill-current" />
+                            {stats.totalVideos === 0
+                              ? 'Coming soon'
+                              : `${stats.totalVideos} ${stats.totalVideos === 1 ? 'Video' : 'Videos'}`}
+                          </span>
+                          {stats.playlistCount > 0 && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/90 text-slate-600 border border-slate-200/80">
+                              <ListVideo className="w-3 h-3" />
+                              {stats.playlistCount}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Interactive Bottom CTA */}
+                  <div className={`relative z-10 mt-5 w-full py-2.5 px-4 rounded-2xl bg-white/90 border border-slate-200/80 flex items-center justify-between text-xs font-extrabold text-slate-700 shadow-sm transition-all duration-300 ${meta.ctaHover}`}>
+                    <span>Explore Lessons</span>
+                    <ArrowRight className="w-4 h-4 transition-transform duration-300 group-hover:translate-x-1" />
+                  </div>
+                </motion.button>
+              );
+            })}
+          </motion.div>
         </div>
-      ) : activePlaylist ? (
-        /* Active Playlist Detail View: shows all videos in the clicked playlist */
+      ) : (
         <div className="space-y-6">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-saas flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-2 min-w-0">
+          {/* Clean Back Link */}
+          <button
+            type="button"
+            onClick={handleBackToSubjects}
+            className="inline-flex items-center gap-2 py-2 px-3.5 rounded-xl bg-white border border-slate-200/90 text-xs font-bold text-slate-600 hover:text-indigo-600 hover:border-indigo-200 shadow-sm transition-all"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to Subjects
+          </button>
+
+          {/* Vibrant Subject Header Banner with Embedded Search */}
+          <div className={`relative overflow-hidden rounded-3xl bg-gradient-to-r ${activeSubjectMeta?.heroBg || 'from-indigo-600 to-purple-600'} text-white shadow-xl p-6 sm:p-7`}>
+            <div className="absolute -top-12 -right-10 w-52 h-52 rounded-full bg-white/15 blur-2xl pointer-events-none" />
+            <ActiveSubjectIcon className="hidden md:block absolute right-10 -bottom-6 w-40 h-40 text-white/10 -rotate-12 pointer-events-none" />
+
+            <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="w-16 h-16 rounded-2xl bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center shrink-0 shadow-lg">
+                  <ActiveSubjectIcon className="w-8 h-8 stroke-[2] text-white" />
+                </div>
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight truncate">
+                      {activeSubjectLabel}
+                    </h2>
+                    {isActiveSubjectSubscribed ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-900 bg-emerald-300/95 px-2.5 py-0.5 rounded-full shadow-sm">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Active
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-900 bg-amber-300/95 px-2.5 py-0.5 rounded-full shadow-sm">
+                        <Lock className="w-3 h-3" />
+                        {activeSubjectStats?.unlockedCount > 0 ? 'Free Preview' : 'Locked'}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs sm:text-sm font-medium text-white/90">
+                    {loading
+                      ? 'Loading videos...'
+                      : `${activeSubjectStats?.totalVideos || 0} ${activeSubjectStats?.totalVideos === 1 ? 'video' : 'videos'}${
+                          activeSubjectStats?.playlistCount > 0
+                            ? ` · ${activeSubjectStats.playlistCount} ${activeSubjectStats.playlistCount === 1 ? 'playlist' : 'playlists'}`
+                            : ''
+                        } · ${activeSubjectMeta?.tagline || 'Course lectures & live classes'}`}
+                  </p>
+                </div>
+              </div>
+
+              {/* Clean White Embedded Search */}
+              <div className="relative w-full lg:w-72 shrink-0">
+                <Search className="absolute top-1/2 left-3.5 w-4 h-4 -translate-y-1/2 text-slate-400" />
+                <input 
+                  type="text" 
+                  value={searchQuery}
+                  onChange={handleSearch}
+                  placeholder={`Search ${activeSubjectLabel} videos...`} 
+                  className="w-full pl-10 pr-4 py-2.5 text-xs font-semibold rounded-2xl border border-white/30 bg-white/95 text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-4 focus:ring-white/30 shadow-md transition-all"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Active Subject Google Meet Live Class Banner */}
+          <LiveClassBanner
+            subject={selectedSubject}
+            onUnlockClick={(item) => setPaywallVideo(item)}
+          />
+
+          {/* Slim Type & Playlist Filter Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/80 self-start">
               <button
-                type="button"
-                onClick={() => handlePlaylistChange('All')}
-                className="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-600 dark:text-indigo-400 hover:underline"
+                onClick={() => handleTypeChange('all')}
+                className={`flex items-center gap-1.5 py-1.5 px-3.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                  selectedType === 'all' 
+                    ? 'bg-white text-slate-900 shadow-sm' 
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
               >
-                <ArrowLeft className="w-4 h-4" />
-                Back to All Playlists & Videos
+                <Tv className="w-3.5 h-3.5" />
+                All
               </button>
+              <button
+                onClick={() => handleTypeChange('recorded')}
+                className={`flex items-center gap-1.5 py-1.5 px-3.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                  selectedType === 'recorded' 
+                    ? 'bg-white text-indigo-600 shadow-sm' 
+                    : 'text-slate-500 hover:text-indigo-600'
+                }`}
+              >
+                <Video className="w-3.5 h-3.5" />
+                Recorded
+              </button>
+              <button
+                onClick={() => handleTypeChange('live')}
+                className={`flex items-center gap-1.5 py-1.5 px-3.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                  selectedType === 'live' 
+                    ? 'bg-white text-rose-600 shadow-sm' 
+                    : 'text-slate-500 hover:text-rose-600'
+                }`}
+              >
+                <Radio className="w-3.5 h-3.5" />
+                Live
+              </button>
+            </div>
+
+            {availablePlaylists.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => handlePlaylistChange('All')}
+                  className={`py-1.5 px-3 rounded-lg text-xs font-bold border transition-all ${
+                    selectedPlaylist === 'All'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  All Videos
+                </button>
+                {availablePlaylists.map((pl) => (
+                  <button
+                    key={pl.key}
+                    onClick={() => handlePlaylistChange(pl.key)}
+                    className={`inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-bold border transition-all ${
+                      selectedPlaylist === pl.key
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <ListVideo className="w-3.5 h-3.5" />
+                    <span className="truncate max-w-[180px]">{pl.title}</span>
+                    <span className="text-[10px] opacity-80">({pl.count})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Main Grid Content */}
+          {loading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {[1, 2, 3].map((idx) => (
+                <div key={idx} className="bg-white dark:bg-slate-900 rounded-3xl p-4 border border-slate-200/80 dark:border-slate-800 shadow-saas h-[320px] skeleton-pulse" />
+              ))}
+            </div>
+          ) : activePlaylist ? (
+            /* Active Playlist Detail View: shows all videos in the clicked playlist */
+            <div className="space-y-6">
+              <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-saas flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="space-y-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => handlePlaylistChange('All')}
+                    className="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    Back to {activeSubjectLabel} Videos
+                  </button>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-extrabold uppercase tracking-wider bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 px-2.5 py-1 rounded-lg border border-indigo-100 dark:border-indigo-900/40">
                   {activePlaylist.subject === 'Social' ? 'Social Studies' : activePlaylist.subject}
@@ -648,20 +832,30 @@ const StudentVideos = () => {
             <HelpCircle className="w-8 h-8 stroke-1.5" />
           </div>
           <h4 className="font-extrabold text-slate-800 dark:text-white text-lg leading-tight">
-            No Videos Found
+            No {activeSubjectLabel} Videos Found
           </h4>
           <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-            There are no recorded lessons or live classes matching your current subject filter or search keyword. Try selecting another topic!
+            There are no {activeSubjectLabel} videos matching your current filter or search. Try clearing the search or choose another subject.
           </p>
-          {subscribedList.length === 0 && (
+          <div className="flex flex-wrap items-center justify-center gap-2 mt-5">
             <button
               type="button"
-              onClick={() => navigate('/student/subscription')}
-              className="inline-flex items-center gap-2 mt-5 py-2.5 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs tracking-wide transition-smooth shadow-md shadow-indigo-600/10 shrink-0"
+              onClick={handleBackToSubjects}
+              className="inline-flex items-center gap-1.5 py-2.5 px-5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs tracking-wide transition-smooth"
             >
-              View Subscription Plans
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to Courses
             </button>
-          )}
+            {subscribedList.length === 0 && (
+              <button
+                type="button"
+                onClick={() => navigate('/student/subscription')}
+                className="inline-flex items-center gap-2 py-2.5 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs tracking-wide transition-smooth shadow-md shadow-indigo-600/10 shrink-0"
+              >
+                View Plans
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <motion.div 
@@ -866,6 +1060,8 @@ const StudentVideos = () => {
             );
           })}
         </motion.div>
+      )}
+        </div>
       )}
 
       <SubscriptionPaywallModal
